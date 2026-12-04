@@ -3,7 +3,7 @@
 // 部署：部署 → 管理部署作業 → 鉛筆圖示 → 版本選「新版本」→ 部署（網址不變）。KEY 沿用原本的指令碼屬性。
 // 試算表「不要」發布到網路，也不要分享給別人；所有資料只由這支程式讀寫。
 
-const VERSION = '3.4';
+const VERSION = '3.5';
 const TZ = 'Asia/Taipei';
 const PHOTO_FOLDER = '東門試菜照片';
 const WINDOW_DAYS = 2;   // 家代可在輪值日當天起、往後 2 天內補填
@@ -283,18 +283,25 @@ function recDelete_(b) {
   const t = tbl_(S_REC, REC_COLS), r = recById_(t, b.id); if (!r) return err_('找不到這筆紀錄');
   trashPhotos_(r['照片連結']); t.sh.deleteRow(r._r); return { status: 'success' };
 }
-function recAdd_(b) {   // 補登：可一次多筆，預設直接上線
-  const t = tbl_(S_REC, REC_COLS), have = rows_(t); let n = 0; const skipped = [];
+function recAdd_(b) {   // 補登：可一次多筆，預設直接上線；回傳每筆的 ID（略過的為 null），方便之後補照片
+  const t = tbl_(S_REC, REC_COLS), have = rows_(t); let n = 0; const skipped = [], ids = [];
   (b.items || []).forEach(function (x) {
     const d = ds_(x.date), name = String(x.name || '').trim();
-    if (name && have.some(function (r) { return r['姓名'] === name && ds_(r['日期']) === d && r['狀態'] !== '隱藏'; })) { skipped.push(d + ' ' + name); return; }
-    const st = x.status || '已發布', pub = st !== '待審';
-    add_(t, { 'ID': id_(), '日期': d, '姓名': name, '班級': x.cls || '', '年級': gradeOf_(x.cls), '填報時間': now_(), '試菜內容': String(x.text || '').slice(0, 2000),
+    if (name && have.some(function (r) { return r['姓名'] === name && ds_(r['日期']) === d && r['狀態'] !== '隱藏'; })) { skipped.push(d + ' ' + name); ids.push(null); return; }
+    const st = x.status || '已發布', pub = st !== '待審', nid = id_(); ids.push(nid);
+    add_(t, { 'ID': nid, '日期': d, '姓名': name, '班級': x.cls || '', '年級': gradeOf_(x.cls), '填報時間': now_(), '試菜內容': String(x.text || '').slice(0, 2000),
       '照片連結': savePhotos_(x.photos, d), '狀態': st, '審核時間': pub ? now_() : '', '來源': x.source || '幹部補登', '使用平台照片': x.usePics == null ? '' : (x.usePics ? '是' : '否'), '使用平台菜單': x.useMenu == null ? '' : (x.useMenu ? '是' : '否') });
     have.push({ '姓名': name, '日期': d, '狀態': '已發布' });   // 同一批內的重複也要擋下
     n++;
   });
-  return { status: 'success', count: n, skipped: skipped };
+  return { status: 'success', count: n, skipped: skipped, ids: ids };
+}
+function recBulk_(b) {   // 多筆一起改狀態或刪除
+  const t = tbl_(S_REC, REC_COLS), ids = b.ids || [], rs = rows_(t).filter(function (r) { return ids.indexOf(r['ID']) >= 0; });
+  if (b.del) { rs.sort(function (a, c) { return c._r - a._r; }).forEach(function (r) { trashPhotos_(r['照片連結']); t.sh.deleteRow(r._r); }); return { status: 'success', count: rs.length }; }
+  if (['待審', '已發布', '退回', '隱藏', '僅記錄'].indexOf(b.status) < 0) return err_('狀態不正確');
+  rs.forEach(function (r) { set_(t, r._r, { '狀態': b.status, '審核時間': now_() }); });
+  return { status: 'success', count: rs.length };
 }
 const okPic_ = function (u) { return String(u || '').indexOf(MOE_HOST + '/dish/pic/') === 0; };
 const sw_ = function (v) { return v === true ? '是' : v === false ? '否' : (['自動', '是', '否'].indexOf(v) >= 0 ? v : null); };
@@ -330,6 +337,15 @@ function issueSave_(b) {
   } else { o['ID'] = id_(); o['照片連結'] = photos; o['建立時間'] = now_(); add_(t, o); }
   return { status: 'success' };
 }
+function issueBatch_(b) {   // LINE 對話分析後的議題：一次新增／更新多則（不含照片）
+  let added = 0, updated = 0;
+  (b.items || []).forEach(function (x) {
+    if (!x || !x.title) return;
+    const r = issueSave_({ id: x.id || undefined, date: x.date, title: String(x.title).slice(0, 80), summary: String(x.summary || '').slice(0, 3000), reply: String(x.reply || '').slice(0, 3000), status: x.status, public: x.public });
+    if (r.status === 'success') { if (x.id) updated++; else added++; }
+  });
+  return { status: 'success', added: added, updated: updated };
+}
 function issueDelete_(b) {
   const t = tbl_(S_ISS, ISS_COLS), r = recById_(t, b.id); if (!r) return err_('找不到這則議題');
   trashPhotos_(r['照片連結']); t.sh.deleteRow(r._r); return { status: 'success' };
@@ -347,20 +363,63 @@ function rsImport_(b) {   // 匯入家代名冊與班表（姓名只存在私有
     if (byName[n]) { set_(rt, byName[n]._r, { '班級': cls, '年級': gradeOf_(merged[n][0]) }); updated++; }
     else { add_(rt, { '姓名': n, '班級': cls, '年級': gradeOf_(merged[n][0]), 'Token': token_(), '啟用': '是', '建立時間': now_() }); added++; }
   });
-  const st = tbl_(S_SCH, SCH_COLS); clearRows_(st);
-  const seen = {}, rows = [];
-  (b.schedule || []).forEach(function (x) {
-    const d = ds_(x.date), n = String(x.name || '').trim(), k = d + '|' + n;
-    if (!n || !clsOf[n] || seen[k]) return; seen[k] = 1;
-    rows.push(st.hs.map(function (h) { return h === '日期' ? d : h === '姓名' ? n : h === '班級' ? clsOf[n] : ''; }));
+  // schMode：all＝整份取代（預設）；range＝只取代檔案涵蓋的日期區間；add＝只追加；none＝只更新名冊
+  const mode = b.schMode || 'all';
+  if (mode === 'none') return { status: 'success', added: added, updated: updated, schedule: rows_(tbl_(S_SCH, SCH_COLS)).length };
+  const inc = (b.schedule || []).map(function (x) { return { d: ds_(x.date), n: String(x.name || '').trim() }; }).filter(function (x) { return x.n && clsOf[x.n]; });
+  const ds = inc.map(function (x) { return x.d; }).sort(), lo = ds[0] || '', hi = ds[ds.length - 1] || '';
+  const keep = mode === 'all' ? [] : schRead_().filter(function (x) { return mode === 'add' || x.d < lo || x.d > hi; });
+  const n = schWrite_(keep.concat(inc), clsOf);
+  return { status: 'success', added: added, updated: updated, schedule: n };
+}
+// ---------- 班表手動調整 ----------
+function schRead_() { return rows_(tbl_(S_SCH, SCH_COLS)).map(function (r) { return { d: ds_(r['日期']), n: String(r['姓名']).trim() }; }).filter(function (x) { return x.n; }); }
+function clsMap_() { const m = {}; rows_(tbl_(S_ROS, ROS_COLS)).forEach(function (r) { m[r['姓名']] = r['班級']; }); return m; }
+function schWrite_(list, clsOf) {   // 整份重寫（依日期、原順序），同日同人只留一筆
+  clsOf = clsOf || clsMap_();
+  const st = tbl_(S_SCH, SCH_COLS), seen = {}, rows = [];
+  list.map(function (x, i) { return { d: x.d, n: x.n, i: i }; }).sort(function (a, c) { return a.d < c.d ? -1 : a.d > c.d ? 1 : a.i - c.i; }).forEach(function (x) {
+    const k = x.d + '|' + x.n; if (!/^\d{4}-\d\d-\d\d$/.test(x.d) || seen[k] || !clsOf[x.n]) return; seen[k] = 1;
+    rows.push(st.hs.map(function (h) { return h === '日期' ? x.d : h === '姓名' ? x.n : h === '班級' ? clsOf[x.n] : ''; }));
   });
+  clearRows_(st);
   if (rows.length) st.sh.getRange(2, 1, rows.length, st.hs.length).setNumberFormat('@').setValues(rows);
-  return { status: 'success', added: added, updated: updated, schedule: rows.length };
+  return rows.length;
+}
+function schSave_(b) {   // days：[{date, names:[…]}]，把這些日期的輪值整天換成 names（空陣列＝清空那天）
+  const days = {}; (b.days || []).forEach(function (x) { days[ds_(x.date)] = (x.names || []).map(function (n) { return String(n).trim(); }).filter(Boolean); });
+  const list = schRead_().filter(function (x) { return !days.hasOwnProperty(x.d); });
+  Object.keys(days).forEach(function (d) { days[d].forEach(function (n) { list.push({ d: d, n: n }); }); });
+  return { status: 'success', schedule: schWrite_(list), days: Object.keys(days).length };
+}
+// ---------- 家代名冊手動維護 ----------
+function repAdd_(b) {
+  const n = String(b.name || '').trim(), c = String(b.cls || '').trim(); if (!n || !c) return err_('請填姓名與班級');
+  const t = tbl_(S_ROS, ROS_COLS); if (rows_(t).some(function (x) { return x['姓名'] === n; })) return err_('名冊已有「' + n + '」');
+  add_(t, { '姓名': n, '班級': c, '年級': gradeOf_(c), 'Token': token_(), '啟用': '是', '建立時間': now_() }); return { status: 'success' };
+}
+function repDelete_(b) {   // 刪除家代：一併移除班表；試菜紀錄保留
+  const t = tbl_(S_ROS, ROS_COLS), r = rows_(t).filter(function (x) { return x['姓名'] === b.name; })[0]; if (!r) return err_('找不到這位家代');
+  t.sh.deleteRow(r._r); const n = schWrite_(schRead_().filter(function (x) { return x.n !== b.name; }));
+  return { status: 'success', schedule: n };
 }
 function repSet_(b) {
   const t = tbl_(S_ROS, ROS_COLS), r = rows_(t).filter(function (x) { return x['姓名'] === b.name; })[0]; if (!r) return err_('找不到這位家代');
   const o = {}; if (b.newToken) o['Token'] = token_(); if (b.enabled != null) o['啟用'] = b.enabled ? '是' : '否';
-  set_(t, r._r, o); return { status: 'success' };
+  if (b.cls != null && String(b.cls).trim()) { o['班級'] = String(b.cls).trim(); o['年級'] = gradeOf_(o['班級']); }
+  const nn = b.rename != null ? String(b.rename).trim() : '';
+  if (nn && nn !== b.name) {
+    if (rows_(t).some(function (x) { return x['姓名'] === nn; })) return err_('名冊已有「' + nn + '」');
+    o['姓名'] = nn;
+  }
+  set_(t, r._r, o);
+  if (o['姓名'] || o['班級']) {   // 改名／改班級：班表與試菜紀錄一起更新
+    const name = o['姓名'] || b.name, cls = o['班級'] || r['班級'];
+    schWrite_(schRead_().map(function (x) { return x.n === b.name ? { d: x.d, n: name } : x; }));
+    const rt = tbl_(S_REC, REC_COLS);
+    rows_(rt).forEach(function (x) { if (x['姓名'] === b.name) set_(rt, x._r, { '姓名': name, '班級': cls, '年級': gradeOf_(cls) }); });
+  }
+  return { status: 'success' };
 }
 function repResetAll_(b) {   // 整批重產所有家代的個人連結（舊連結與 QR Code 立即失效）
   const t = tbl_(S_ROS, ROS_COLS); let n = 0;
@@ -396,7 +455,8 @@ function status_() {
     sheets: ss.getSheets().map(function (sh) { const c = sh.getLastColumn(); return { name: sh.getName(), rows: sh.getLastRow(), headers: c ? sh.getRange(1, 1, 1, c).getValues()[0] : [] }; }) };
 }
 const OPS = { state: state_, status: status_, menu_test: menuGet_, menu_get: menuGet_, approve: approve_, rec_status: recStatus_, rec_update: recUpdate_, rec_delete: recDelete_, rec_add: recAdd_,
-  menu_set: menuSet_, issue_save: issueSave_, issue_delete: issueDelete_, rs_import: rsImport_, rep_set: repSet_, rep_reset_all: repResetAll_, migrate_v2: migrateV2_ };
+  menu_set: menuSet_, issue_save: issueSave_, issue_delete: issueDelete_, rs_import: rsImport_, rep_set: repSet_, rep_reset_all: repResetAll_, migrate_v2: migrateV2_,
+  rec_bulk: recBulk_, issue_batch: issueBatch_, sch_save: schSave_, rep_add: repAdd_, rep_delete: repDelete_ };
 const READ_ONLY = { state: 1, status: 1 };
 
 function doGet(e) {

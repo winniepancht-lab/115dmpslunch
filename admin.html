@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow">
-<title>幹部管理後台・東門國小營養午餐</title><link rel="stylesheet" href="css/style.css?v=3.4.1">
+<title>幹部管理後台・東門國小營養午餐</title><link rel="stylesheet" href="css/style.css?v=3.5.0">
 <style>
 section.f,.rv,.card2{background:#fff;border:2px solid var(--bd);border-radius:22px;padding:12px 16px;margin:14px 0;box-shadow:0 4px 12px #f3d9b833}
 .f h2{margin-top:4px}label{display:block;font-weight:700;margin-top:8px;font-size:.92rem}
@@ -13,11 +13,25 @@ section.f,.rv,.card2{background:#fff;border:2px solid var(--bd);border-radius:22
 #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#3a3748;color:#fff;border-radius:99px;padding:8px 22px;display:none;z-index:60;max-width:90vw}#toast.er{background:#c0392b}
 .badge2{background:var(--rd);color:#fff;border-radius:99px;padding:0 8px;font-size:.75rem;margin-left:4px}pre{white-space:pre-wrap;word-break:break-all;background:#fffdf9;border:2px dashed var(--bd);border-radius:12px;padding:8px;font-size:.8rem}
 .tabs button{position:relative}.mini{font-size:.85rem;color:var(--mu)}
+.pk span{display:block;color:var(--mu);line-height:1.3}.pk button,.pk select{width:100%;margin:2px 0 0!important;padding:1px 4px!important;font-size:.75rem!important;border-radius:8px!important}
+.pool{background:var(--sk);border:2px dashed #b9dcff;border-radius:16px;padding:8px 12px;margin:8px 0}.card2.skip{opacity:.55}.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.duty{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}.duty .pick{font:inherit;font-size:.85rem;margin:0!important;padding:1px 11px!important;border-radius:99px!important}.w button.pick{background:#fff;color:var(--tx)}.w button.pick.ok,.w button.pick.rec{background:#d9f5e3;color:#1d6b43}.w button.pick.miss{background:#ffe3e0;color:#a8261a}.w button.pick.wait{background:#fff1c9;color:#8a5a00}.duty .pick.sel{outline:3px solid var(--ac);outline-offset:1px}
+.rsel{display:flex;gap:8px;align-items:flex-start}.rsel>details{flex:1;min-width:0;margin:6px 0}.rsel>input{margin-top:20px;width:20px;height:20px;flex:none}
+.bulk{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:8px;padding-top:6px;border-top:1px dashed var(--bd)}.bulk button{margin:0!important}
+.pendbar{position:sticky;top:52px;z-index:15;background:#fff1c9;border:2px solid #f6cf6a;border-radius:16px;padding:6px 12px;margin:8px 0;font-size:.92rem}.pendbar button{margin:4px 6px 0 0!important}
+.mnav{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}.mnav button{margin:0!important}.mnav input{width:auto!important}
+.scal{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}.scw{text-align:center;font-weight:700;color:var(--mu);font-size:.85rem}
+.scd{border:2px solid var(--bd);border-radius:12px;padding:3px 5px;min-height:74px;background:#fffdf9;cursor:pointer;font-size:.78rem;line-height:1.35;overflow:hidden}.scd:hover{border-color:var(--ac)}
+.scd.om{opacity:.4}.scd.td{background:#eef5ff}.scd.on{border-color:var(--ac);box-shadow:0 0 0 2px var(--ac) inset}.scd.chg{background:#fff6d8;border-style:dashed;border-color:#e0a800}
+.scd-h{display:flex;gap:4px;align-items:baseline}.scd-h span{color:var(--mu)}.scd-h i{margin-left:auto;font-style:normal;background:var(--ac);color:#fff;border-radius:99px;padding:0 6px;font-size:.7rem}
+.scn{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:6px;padding:0 3px;margin-top:2px;background:#f1eee8}.scn.ok,.scn.rec{background:#d9f5e3}.scn.wait{background:#fff1c9}.scn.miss{background:#ffe3e0}.scn.in{background:#dcebff}
+.sce{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--bd)}.sce button{margin:0!important}.sce input{width:auto!important;padding:2px 6px!important}
+@media (max-width:640px){.scal{gap:2px}.scd{min-height:60px;padding:2px 3px;font-size:.7rem}.scn{padding:0 1px}.pendbar{top:96px}}
 </style></head><body class="adm">
 <div class="ban"><img src="img/banner.jpg" alt="115東門國小學生家長會"></div>
 <div class="w"><h1>🛠️ 幹部管理後台 <small>審核・補登・議題・班表・統計</small></h1>
 <section class="f" id="login"><label>通關密語</label><input id="key" type="password" autocomplete="off"><button id="lg">登入</button><div class="mu" id="lm"></div></section>
 <div id="main" style="display:none"><div style="text-align:right"><button class="g" id="rl" style="margin:0">🔄 重新整理資料</button></div><div class="tabs" id="tabs"></div><div id="pane"></div></div></div>
 <div id="toast"></div><button id="top" aria-label="回到最上方">↑</button>
-<script src="js/config.js?v=3.4.1"></script><script src="js/common.js?v=3.4.1"></script><script src="js/qr.js?v=3.4.1"></script><script src="js/admin.js?v=3.4.1"></script>
+<script src="js/config.js?v=3.5.0"></script><script src="js/common.js?v=3.5.0"></script><script src="js/qr.js?v=3.5.0"></script><script src="js/linechat.js?v=3.5.0"></script><script src="js/admin.js?v=3.5.0"></script>
 </body></html>

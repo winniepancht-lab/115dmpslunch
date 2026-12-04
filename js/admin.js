@@ -1,21 +1,11 @@
 (() => {
 const C = window.CONFIG, { $, E, md, wd } = H, p2 = n => String(n).padStart(2, "0");
-let KEY = localStorage.getItem("dmpa_key") || "", S = null, tab = "pend", edit = null, batch = [], dn = [];
-const rf = { q: "", s: "", n: 60, from: "", to: "" }, mm = { from: "", to: "", msg: "", stop: false, mon: "" }, openRec = new Set(), sts = { q: "", sort: "cls", dir: 1, grade: "", f: "all", per: "all" }, dly = { pre: "week", miss: false }, lk = { q: "", f: "all", grade: "", sort: "cls", d: "" };
+let KEY = localStorage.getItem("dmpa_key") || "", S = null, tab = localStorage.getItem("dmpa_tab") || "pend", edit = null, batch = [], dn = [];
+const rf = { q: "", s: "", n: 60, from: "", to: "" }, mm = { from: "", to: "", msg: "", stop: false, mon: "" }, openRec = new Set(), sts = { q: "", sort: "cls", dir: 1, grade: "", f: "all", per: "all" }, dly = { pre: "week", miss: false }, lk = { q: "", f: "all", grade: "", sort: "cls", d: "" }, selRec = new Set();
 
 //PARSE-START
 const SKIP = new Set(["試菜人員", "家長：", "家長:", "家長", "行政代表", "家長代表", "試吃意見", "輪值時間", "人員"]);
-const CL = /(?<!\d)([1-6](?:0\d|1[01]))(?!\d)/, clean = l => l.replace(/^[\s*•·\-–—＊]+/, "").trim();
-function fromText(txt, d) { const blocks = []; let cur = null;
-  for (const raw of txt.replace(/\r/g, "").split("\n")) { const l = raw.trim();
-    if (/試[菜吃]/.test(l) && (CL.test(l) || /\d{1,2}[\/／]\d{1,2}/.test(l)) && l.length < 40) { cur = { h: l, l: [] }; blocks.push(cur); }
-    else if (l) { if (!cur) { cur = { h: "", l: [] }; blocks.push(cur); } cur.l.push(clean(l)); } }
-  return blocks.filter(b => b.l.length).map(b => ({ d, c: (b.h.match(CL) || [])[1] || "", l: b.l })); }
-function fromLine(txt) { const out = []; let date = null, cur = null;
-  const push = () => { if (cur) { const t = cur.t.join("\n").replace(/^"|"$/g, "").trim(); if (/試[菜吃]/.test(t) && t.split("\n").length >= 2) out.push(...fromText(t, cur.d)); cur = null; } };
-  for (const raw of txt.replace(/\r/g, "").split("\n")) { const m = raw.match(/^(\d{4})\/(\d\d)\/(\d\d)（/); if (m) { push(); date = `${m[1]}-${m[2]}-${m[3]}`; continue; }
-    const t = raw.match(/^\d\d:\d\d\t[^\t]*\t?(.*)$/); if (t) { push(); cur = { d: date, t: [t[1]] }; } else if (cur) cur.t.push(raw); }
-  push(); return out; }
+const CL = /(?<!\d)([1-6](?:0\d|1[01]))(?!\d)/;
 function toIso(v) { if (typeof v == "number" && v > 40000 && v < 60000) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10);
   const m = String(v == null ? "" : v).match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/); return m ? `${m[1]}-${("0" + m[2]).slice(-2)}-${("0" + m[3]).slice(-2)}` : ""; }
 function parseRS(sheets, rosterAoa) {
@@ -50,7 +40,7 @@ const weekdays = (from, to) => { const o = []; for (let d = from; d && to && d <
 let tt; const toast = (t, er) => { const e = $("toast"); e.textContent = t; e.className = er ? "er" : ""; e.style.display = "block"; clearTimeout(tt); tt = setTimeout(() => e.style.display = "none", 3800); };
 const run = async (fn, ok, btn) => { if (btn) btn.disabled = true; try { const r = await fn(); if (ok) toast(typeof ok == "function" ? ok(r) : ok); return r === undefined ? true : r; }
   catch (e) { toast("⚠️ " + (e.message == "Failed to fetch" ? "連線失敗，請先確認是否已送出，避免重複" : e.message), 1); return null; } finally { if (btn) btn.disabled = false; } };
-const FRONT = "3.4", verWarn = () => S.version == FRONT ? "" : `<div class="warn">⚠️ 後端 Apps Script 是 ${E(S.version)} 版，網頁是 ${FRONT} 版，部分功能會異常。請貼上最新的 Google_Apps_Script.js 並部署為「新版本」。</div>`;
+const FRONT = "3.5", verWarn = () => S.version == FRONT ? "" : `<div class="warn">⚠️ 後端 Apps Script 是 ${E(S.version)} 版，網頁是 ${FRONT} 版，部分功能會異常。請貼上最新的 Google_Apps_Script.js 並部署為「新版本」。</div>`;
 const reload = async () => { S = await api("state"); if (!S.records) throw new Error("Apps Script 還不是 v3 版：請貼上新的 Google_Apps_Script.js 並部署為「新版本」"); render(); };
 const gradeOf = c => (String(c || "").match(/[1-6]/) || [""])[0], GN = { 1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六" };
 const ck = c => { const m = String(c || "").split("/")[0].match(/(\d)(\d{2})([A-Za-z]?)/); return m ? [+m[1], +m[2], m[3]] : [9, 99, ""]; };
@@ -61,7 +51,12 @@ const stOf = (n, d) => { const r = S.records.find(x => x["姓名"] == n && x["�
 const cx = (n, d, extra) => `<span class="cx ${stOf(n, d)}" ${n ? `data-go="${E(n)}"` : ""}>${EMO[stOf(n, d)]} ${E(n)}${extra || ""}</span>`;
 const pend = () => S.records.filter(r => r["狀態"] == "待審");
 const reps = () => S.roster.filter(r => r["啟用"] != "否");
-const repOpts = sel => `<option value="">（不在名單／不指定）</option>` + [...reps()].sort((a, b) => cmpCls(a["班級"], b["班級"])).map(r => `<option value="${E(r["姓名"])}" ${r["姓名"] == sel ? "selected" : ""}>${E(r["班級"])} ${E(r["姓名"])}</option>`).join("");
+// 家代下拉選單：有給日期時，當天輪值的家代排最前面（並標示填寫狀態）
+const repOpts = (sel, d) => { const all = [...reps()].sort((a, b) => cmpCls(a["班級"], b["班級"])), on = new Set(d ? S.schedule.filter(x => x.d == d).map(x => x.n) : []);
+  const o = r => `<option value="${E(r["姓名"])}" ${r["姓名"] == sel ? "selected" : ""}>${E(r["班級"])} ${E(r["姓名"])}${on.has(r["姓名"]) ? " " + EMO[stOf(r["姓名"], d)] : ""}</option>`;
+  const a = all.filter(r => on.has(r["姓名"])), b = all.filter(r => !on.has(r["姓名"]));
+  return `<option value="">（不在名單／不指定）</option>` + (a.length ? `<optgroup label="📅 ${md(d)} 輪值">${a.map(o).join("")}</optgroup><optgroup label="其他家代">${b.map(o).join("")}</optgroup>` : b.map(o).join("")); };
+const xlsxLib = () => window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; s.onload = ok; s.onerror = () => no(new Error("Excel 解析元件載入失敗，請檢查網路")); document.head.appendChild(s); });
 const chipOf = s => `<span class="chip ${s == "待審" ? "wait" : s == "已發布" || s == "僅記錄" ? "ok" : "in"}">${{ "待審": "⏳ 待審", "已發布": "✅ 已上線", "退回": "↩ 已退回", "隱藏": "🔽 已下架", "僅記錄": "📝 僅記錄" }[s] || s}</span>`;
 const nm = n => E(n || "（未指定）");
 const dl = (name, txt) => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + txt], { type: "text/csv" })); a.download = name; a.click(); };
@@ -74,13 +69,13 @@ async function login() { KEY = $("key").value.trim(); $("lm").textContent = "登
 $("lg").onclick = login; $("key").onkeydown = e => { if (e.key == "Enter") login(); };
 if (KEY) { $("key").value = KEY; login(); }
 $("rl").onclick = () => run(reload, "已更新為最新資料", $("rl"));
-const TABS = [["pend", "⏳ 待審核"], ["add", "✏️ 補登"], ["iss", "💬 議題"], ["rec", "🔍 紀錄"], ["stat", "📊 統計"], ["day", "📅 輪值對照"], ["set", "⚙️ 家代與設定"]];
-const PANES = () => ({ pend: pPend, add: pAdd, iss: pIss, rec: pRec, stat: pStat, day: pDay, set: pSet });
+const TABS = [["pend", "⏳ 待審核"], ["add", "✏️ 補登"], ["iss", "💬 議題"], ["rec", "🔍 紀錄"], ["sch", "🗓️ 班表"], ["stat", "📊 統計"], ["day", "📅 輪值對照"], ["set", "⚙️ 家代與設定"]];
+const PANES = () => ({ pend: pPend, add: pAdd, iss: pIss, rec: pRec, sch: pSch, stat: pStat, day: pDay, set: pSet });
 function render() {
-  const y = scrollY; $("tabs").innerHTML = TABS.map(([k, v]) => `<button class="${k == tab ? "on" : ""}" data-t="${k}">${v}${k == "pend" && pend().length ? `<span class="badge2">${pend().length}</span>` : ""}</button>`).join("");
-  $("pane").innerHTML = verWarn() + PANES()[tab](); ({ add: bindAdd, iss: bindIss, set: bindSet }[tab] || (() => {}))(); scrollTo(0, y);
+  if (!PANES()[tab]) tab = "pend"; const y = scrollY; $("tabs").innerHTML = TABS.map(([k, v]) => `<button class="${k == tab ? "on" : ""}" data-t="${k}">${v}${k == "pend" && pend().length ? `<span class="badge2">${pend().length}</span>` : ""}${k == "sch" && Object.keys(se.pend).length ? '<span class="badge2">未存</span>' : ""}</button>`).join("");
+  $("pane").innerHTML = verWarn() + PANES()[tab](); ({ add: bindAdd, iss: bindIss, sch: bindSch, set: bindSet }[tab] || (() => {}))(); scrollTo(0, y);
 }
-const go = t => { tab = t; render(); scrollTo(0, 0); };
+const go = t => { tab = t; try { localStorage.setItem("dmpa_tab", t); } catch (e) {} render(); scrollTo(0, 0); };
 $("tabs").onclick = e => { const b = e.target.closest("button"); if (b) go(b.dataset.t); };
 
 // ---------- 紀錄卡 ----------
@@ -110,22 +105,52 @@ function pPend() {
   const p = pend().sort((a, b) => a["日期"] < b["日期"] ? 1 : -1), today = S.schedule.filter(x => x.d == S.today), wk = H.monday(S.today);
   const missWk = stats().reduce((a, x) => a + x.sdAll.filter(d => d >= wk && d < S.today && !S.records.some(r => r["姓名"] == x.n && r["日期"] == d)).length, 0), trk = S.issues.filter(i => i["狀態"] == "追蹤中").length;
   return `<div class="st"><div><b>${p.length}</b>⏳ 待審核</div><div><b>${today.filter(x => stOf(x.n, S.today) != "today").length}/${today.length}</b>📅 今日已填</div><div><b>${missWk}</b>❌ 本週缺填</div><div><b>${trk}</b>💬 追蹤中議題</div></div>
-${today.length ? `<section class="f"><h2>今日輪值（${md(S.today)}）</h2><div class="cxs">${today.map(x => cx(x.n, S.today, ` <span class="mini">${E(x.c)}</span>`)).join("")}</div><button class="g" data-act="todayqr">📱 今日試菜代表 QR Code</button></section>` : ""}
+${today.length ? `<section class="f"><h2>今日輪值（${md(S.today)}）</h2><div class="cxs">${today.map(x => cx(x.n, S.today, ` <span class="mini">${E(x.c)}</span>`)).join("")}</div><button class="g" data-act="todayqr">📱 今日試菜代表 QR Code</button><button class="g" data-act="remind">📋 複製未填提醒（近 3 個輪值日）</button></section>` : `<section class="f"><h2>今日輪值</h2><p class="mini">今天沒有排班。</p><button class="g" data-act="remind">📋 複製未填提醒（近 3 個輪值日）</button></section>`}
 <section class="f"><h2>待審核（${p.length}）</h2>${p.length ? `<button data-act="all">✅ 全部核可上線（${p.length}）</button><span class="mini">逐筆檢查文字與照片後，也可一次上線</span>` : '<div class="empty">🎉 沒有待審核的紀錄</div>'}</section><div class="rvs">${p.map(recCard).join("")}</div>`; }
 
+// ---------- 照片分配（LINE 批次補登、已登錄紀錄補照片共用）----------
+// PH[範圍].list[目標] = [照片]；pool = 還沒分到的照片。照片先留在這台裝置，送出時才壓縮上傳
+const PH = { b: { list: {}, pool: [] }, f: { list: {}, pool: [] } };
+const phEntry = async f => Object.assign({ f, u: URL.createObjectURL(f), n: f.name }, await LC.fileTime(f));
+async function phAddTo(sc, key, files) { const L = PH[sc].list; for (const f of files) (L[key] = L[key] || []).push(await phEntry(f)); }
+async function phPool(sc, files, targets) { const es = []; for (const f of files) es.push(await phEntry(f));
+  const ks = LC.assign(es, targets); es.forEach((e, i) => ks[i] ? (PH[sc].list[ks[i]] = PH[sc].list[ks[i]] || []).push(e) : PH[sc].pool.push(e));
+  return { ok: ks.filter(Boolean).length, left: ks.filter(k => !k).length }; }
+const phTime = p => p.d ? md(p.d) + (p.ts.length > 10 ? " " + p.ts.slice(11) : "") : "日期不明";
+const phThumbs = (sc, key) => { const a = PH[sc].list[key] || []; return a.length ? `<div class="pks">${a.map((p, j) => `<div class="pk"><img src="${p.u}" alt=""><span>${E(phTime(p))}</span><button type="button" class="g" data-phx="${sc}|${E(key)}|${j}">移出</button></div>`).join("")}</div>` : ""; };
+const phPoolHtml = (sc, targets) => { const a = PH[sc].pool; if (!a.length) return "";
+  return `<p class="mini er">還有 ${a.length} 張沒有自動對應（照片日期和紀錄對不上，或讀不到日期），請逐張選擇要放到哪一筆：</p><div class="pks">${a.map((p, j) => `<div class="pk"><img src="${p.u}" alt=""><span>${E(phTime(p))}・${E(p.src || "")}</span><select data-phm="${sc}|${j}"><option value="">放到…</option>${targets.map(x => `<option value="${E(x.key)}">${E(x.label)}</option>`).join("")}<option value="__del">不使用</option></select></div>`).join("")}</div>`; };
+const phCount = sc => Object.values(PH[sc].list).reduce((a, x) => a + x.length, 0);
+async function phUpload(sc, key, id) { const a = PH[sc].list[key] || [];
+  for (let i = 0; i < a.length; i += 4) { const b64 = []; for (const p of a.slice(i, i + 4)) { const s = await H.shrink(p.f); if (s) b64.push(s.b64); } if (b64.length) await api("rec_update", { id, addPhotos: b64 }); }
+  const n = a.length; delete PH[sc].list[key]; return n; }
+
 // ---------- 補登 ----------
-let aPics = [], aMenu = null;
-const pAdd = () => fold("add1", "✏️ 補登單筆紀錄", `
-<div class="row"><div><label>日期</label><input type="date" id="a-d" value="${S.today}"></div><div><label>家代</label><select id="a-r">${repOpts()}</select></div></div>
+let aPics = [], aMenu = null, bTxt = "", bSeq = 0;
+const fp = { from: "", to: "", no: true };
+const dutyNames = d => [...new Set(S.schedule.filter(x => x.d == d).map(x => x.n))];
+const recOf = (n, d) => n && S.records.find(r => r["姓名"] == n && r["日期"] == d && r["狀態"] != "隱藏");
+const dutyDefault = d => dutyNames(d).find(n => !recOf(n, d)) || "";
+const pAdd = () => (fp.from || (fp.from = H.addDays(S.today, -30), fp.to = S.today), "") + fold("add1", "✏️ 補登單筆紀錄", `
+<div class="row"><div><label>日期</label><input type="date" id="a-d" value="${S.today}"></div><div><label>家代 <span class="mini">（預設帶入當天排班、還沒填的家代）</span></label><select id="a-r">${repOpts(dutyDefault(S.today), S.today)}</select></div></div>
+<div id="a-duty" class="duty"></div>
 <div class="row" id="a-o" style="display:none"><div><label>姓名</label><input id="a-n"></div><div><label>班級</label><input id="a-c" placeholder="例如 206"></div></div>
 <div id="a-menu"></div><label>手動菜色（選填；沒有平台菜單或不帶入時，前台顯示這裡）</label><input id="a-m" placeholder="例如：糙米飯、三杯雞、炒青菜、味噌湯"><label>試菜心得</label><button type="button" class="g" id="a-tpl">✏️ 插入填寫範本</button><span class="mini" id="a-tplh"></span><textarea id="a-t"></textarea>
 <label>照片</label><input type="file" id="a-p" accept="image/*" multiple><div class="th" id="a-th"></div>
-<label style="font-weight:400"><input type="checkbox" id="a-pub" checked> 直接上線（取消勾選則放入待審）</label><button id="a-go">送出補登</button>`) + fold("add2", "📋 匯入已完成名單（內容暫填「試菜完成」）", `<p class="mini">貼上「日期＋姓名」清單（每行一筆，一行可有多位姓名；也可寫「日期＋班級」，系統依班表找人），或選擇 Excel／CSV 檔案。</p>
+<label style="font-weight:400"><input type="checkbox" id="a-pub" checked> 直接上線（取消勾選則放入待審）</label><button id="a-go">送出補登</button>`)
++ fold("add3", "💬 LINE 對話批次補登（文字＋照片）", `<p class="mini">複製貼上 LINE 訊息，或上傳 LINE「傳送聊天紀錄」匯出的 .txt（整包對話也可以：會依日期分開，只挑出試菜心得）。系統依<b>班級 → LINE 名稱 → 當天排班</b>自動對應家代。已經登錄過的紀錄會改成「只補照片」或「更新文字」，不會重複新增。</p>
+<textarea id="b-t" placeholder="貼上 LINE 對話…">${E(bTxt)}</textarea><div class="mini">或選匯出檔：<input type="file" id="b-f" accept=".txt,text/plain"></div>
+<div class="row"><div><label>只取這段日期（選填）</label><input type="date" id="b-from"></div><div><label>到</label><input type="date" id="b-to"></div><div><label>沒有日期的文字算哪天</label><input type="date" id="b-d" value="${S.today}"></div></div>
+<button class="g" id="b-parse">解析</button><div id="b-out"></div>`)
++ fold("add4", "📷 批次補照片（文字已登錄，只差照片）", `<p class="mini">一次選很多張照片（LINE 相簿下載、手機相簿都可），系統依照片日期（拍攝時間 → 檔名 → 檔案時間）自動分到當天的紀錄；同一天有多筆時可再調整。確認後一次上傳。</p>
+<div class="row"><div><label>紀錄日期（從）</label><input type="date" id="f-from" value="${fp.from}"></div><div><label>到</label><input type="date" id="f-to" value="${fp.to}"></div></div>
+<label style="font-weight:400"><input type="checkbox" id="f-no" ${fp.no ? "checked" : ""}> 只列出還沒有照片的紀錄</label><div id="f-out"></div>`)
++ fold("add2", "📋 匯入已完成名單（內容暫填「試菜完成」）", `<p class="mini">貼上「日期＋姓名」清單（每行一筆，一行可有多位姓名；也可寫「日期＋班級」，系統依班表找人），或選擇 Excel／CSV 檔案。之後可用上方「批次補照片」「LINE 對話批次補登」補上內容與照片。</p>
 <textarea id="d-t" placeholder="11/9 李俞佑 黃鳳盈&#10;2026/11/10 王小明&#10;11/12 206"></textarea><div class="mini">或選檔案：<input type="file" id="d-f" accept=".xlsx,.xls,.csv"></div>
-<button class="g" id="d-parse">解析</button><div id="d-out"></div>`) + fold("add3", "💬 批次補登（貼上 LINE 文字，一次上線）", `<p class="mini">可貼單日文字，或整份 LINE 匯出（會依日期自動分開）。系統依班表自動對應家代，確認後一次上線；照片請之後在「紀錄」追加。</p>
-<textarea id="b-t" placeholder="貼上 LINE 試菜文字…"></textarea><div class="row"><div><label>無日期時使用</label><input type="date" id="b-d" value="${S.today}"></div></div><button class="g" id="b-parse">解析</button><div id="b-out"></div>`);
-const dishTplOld = m => (String(m || "").split(/[、，,\n]+/).map(s => s.trim()).filter(Boolean).length ? String(m).split(/[、，,\n]+/).map(s => s.trim()).filter(Boolean) : ["白飯", "主菜", "副菜", "青菜", "湯"]).map(d => d + "：").join("\n") + "\n整體：";
-// 取得某日平台菜單：先看已存的 → 沒有就由這台裝置的瀏覽器向平台查（較快）→ 再不行請伺服器查
+<button class="g" id="d-parse">解析</button><div id="d-out"></div>`);
+// 讀取 LINE 匯出檔（UTF-8，部分舊版 Windows 匯出是 UTF-16）
+const readTxt = async f => { const b = new Uint8Array(await f.arrayBuffer()); if (b[0] == 0xFF && b[1] == 0xFE) return new TextDecoder("utf-16le").decode(b); if (b[0] == 0xFE && b[1] == 0xFF) return new TextDecoder("utf-16be").decode(b); return new TextDecoder("utf-8").decode(b); };
+// 某日平台菜單：先看已存的 → 沒有就由這台裝置的瀏覽器向平台查（較快）→ 再不行請伺服器查
 async function getMenu(date, force, withIng = true) { let r = null;
   try { r = await api("menu_get", { date, fetch: false }, 20000); } catch (e) {}
   if (r && r.plat && r.plat.length && !force) { r.date = date; return r; }
@@ -148,9 +173,14 @@ ${aMenu.pics.length ? `<details class="pv"><summary class="mini">看平台菜色
       : `<p class="mini">（查不到 ${md(d)} 的平台菜單，可在下方手動填寫菜色）<button type="button" class="g" id="a-re">重試</button></p>`;
     tplH(); if ($("a-re")) $("a-re").onclick = fillMenu;
     if ($("a-um")) $("a-um").onchange = () => { tplH(); if (H.isTpl(ta) && ta.value.trim()) H.putTpl(ta, tplNow()); }; };
-  $("a-d").onchange = () => { $("a-m").value = ""; fillMenu(); }; fillMenu();
+  // 當天輪值：列出來、可點選；預設選「還沒填」的第一位
+  const duty = () => { const d = $("a-d").value, ns = dutyNames(d), sel = $("a-r").value, ex = recOf(sel, d);
+    $("a-duty").innerHTML = (ns.length ? `<span class="mini">📅 ${md(d)} 輪值：</span>${ns.map(n => `<button type="button" class="pick cx ${stOf(n, d)} ${n == sel ? "sel" : ""}" data-pick="${E(n)}">${EMO[stOf(n, d)]} ${E((repOf(n) || {})["班級"] || "")} ${E(n)}</button>`).join("")}` : `<span class="mini">📅 ${d ? md(d) : ""} 沒有排班，可從清單選其他家代</span>`)
+      + (ex ? `<p class="mini er">⚠️ ${E(sel)} 這天已有紀錄（${E(ex["狀態"])}），送出會略過；要補照片或改文字請到「紀錄」或下方「批次補照片」。</p>` : ""); };
+  $("a-duty").onclick = e => { const b = e.target.closest("[data-pick]"); if (!b) return; $("a-r").value = b.dataset.pick; $("a-r").dispatchEvent(new Event("change")); };
+  $("a-d").onchange = () => { $("a-m").value = ""; $("a-r").innerHTML = repOpts(dutyDefault($("a-d").value), $("a-d").value); $("a-r").dispatchEvent(new Event("change")); fillMenu(); }; fillMenu();
   $("a-m").oninput = tplH;
-  $("a-r").onchange = () => $("a-o").style.display = $("a-r").value ? "none" : ""; $("a-r").dispatchEvent(new Event("change"));
+  $("a-r").onchange = () => { $("a-o").style.display = $("a-r").value ? "none" : ""; duty(); }; $("a-r").dispatchEvent(new Event("change"));
   $("a-tpl").onclick = () => H.putTpl(ta, tplNow());
   $("a-p").onchange = async e => { aPics = []; for (const f of e.target.files) { const p = await H.shrink(f); if (p) aPics.push(p); } $("a-th").innerHTML = aPics.map(p => `<img src="${p.u}" alt="">`).join(""); };
   $("a-go").onclick = () => { const rp = S.roster.find(r => r["姓名"] == $("a-r").value), t = $("a-t").value.trim(); if (!t && !aPics.length) return toast("請填寫心得或選照片", 1);
@@ -159,41 +189,129 @@ ${aMenu.pics.length ? `<details class="pv"><summary class="mini">看平台菜色
       const r = await api("rec_add", { items: [{ date: dv, name: rp ? rp["姓名"] : $("a-n").value.trim(), cls: rp ? rp["班級"] : $("a-c").value.trim(), text: t, photos: aPics.map(p => p.b64), status: $("a-pub").checked ? "已發布" : "待審", usePics: $("a-up") ? $("a-up").checked : undefined, useMenu: $("a-um") ? $("a-um").checked : undefined }] });
       if (mv && (!aMenu || mv != aMenu.dishes)) await api("menu_set", { date: dv, dishes: mv, source: "幹部" }); ta.dataset.tpl = ""; aPics = []; await reload(); return r; }, r => !r ? "" : r.skipped.length ? "這位家代這天已有紀錄，已略過" : "✅ 已補登", $("a-go")); };
   // 已完成名單
-  const lib = () => window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
-  $("d-f").onchange = e => run(async () => { const f = e.target.files[0]; if (!f) return; await lib(); const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
+  $("d-f").onchange = e => run(async () => { const f = e.target.files[0]; if (!f) return; await xlsxLib(); const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
     $("d-t").value = wb.SheetNames.flatMap(n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true }).map(r => r.map(c => { const i = toIso(c); return typeof c == "number" && i ? i : c; }).filter(c => c !== "" && c != null).join(" "))).filter(Boolean).join("\n"); });
   $("d-parse").onclick = () => { dn = parseDone($("d-t").value, S.roster, S.schedule, S.today); drawDone(); };
-  $("b-parse").onclick = () => { const t = $("b-t").value; batch = (/^\d\d:\d\d\t/m.test(t) ? fromLine(t) : fromText(t, $("b-d").value)).map(x => {
-    const m = S.schedule.filter(s => s.d == x.d && x.c && String(s.c).split("/").some(k => k.startsWith(x.c)))[0]; return { d: x.d || $("b-d").value, c: x.c, name: m ? m.n : "", text: x.l.join("\n") }; }); drawBatch(); }; }
+  // LINE 批次
+  $("b-t").oninput = e => bTxt = e.target.value;
+  $("b-f").onchange = e => run(async () => { const f = e.target.files[0]; if (!f) return; bTxt = $("b-t").value = await readTxt(f); $("b-parse").click(); });
+  $("b-parse").onclick = () => { const msgs = LC.parse($("b-t").value, $("b-d").value), lo = $("b-from").value, hi = $("b-to").value;
+    const use = msgs.filter(m => (!lo || m.d >= lo) && (!hi || m.d <= hi));
+    batch = LC.trials(use, { roster: reps().map(r => ({ n: r["姓名"], c: r["班級"] })), schedule: S.schedule, fallbackDate: $("b-d").value }).map(x => Object.assign(x, { k: "b" + (++bSeq) }));
+    batch.forEach(bAuto); PH.b = { list: {}, pool: [] }; drawBatch(); };
+  if (batch.length) drawBatch();
+  // 批次補照片
+  $("f-from").onchange = e => { fp.from = e.target.value; drawFill(); }; $("f-to").onchange = e => { fp.to = e.target.value; drawFill(); }; $("f-no").onchange = e => { fp.no = e.target.checked; drawFill(); };
+  drawFill(); }
 function drawDone() { const o = $("d-out"); if (!dn.length) { o.innerHTML = '<p class="mu">沒有解析到內容</p>'; return; }
   const ok = dn.filter(x => x.d && x.name).length;
-  o.innerHTML = `<p class="mini">共 ${dn.length} 筆，可匯入 ${ok} 筆；${dn.length - ok} 筆需要補日期或選擇家代（或刪除）</p>` + dn.map((x, i) => `<div class="card2 ${x.d && x.name ? "" : "bad"}" data-i="${i}"><div class="row"><div><input type="date" data-d="d" value="${x.d}"></div><div><select data-d="name">${repOpts(x.name)}</select></div><button class="g r" data-dx="${i}">刪除</button></div>${x.d && x.name ? "" : `<p class="mini er">⚠️ ${E(x.raw)}</p>`}</div>`).join("") +
+  o.innerHTML = `<p class="mini">共 ${dn.length} 筆，可匯入 ${ok} 筆；${dn.length - ok} 筆需要補日期或選擇家代（或刪除）</p>` + dn.map((x, i) => `<div class="card2 ${x.d && x.name ? "" : "bad"}" data-i="${i}"><div class="row"><div><input type="date" data-d="d" value="${x.d}"></div><div><select data-d="name">${repOpts(x.name, x.d)}</select></div><button class="g r" data-dx="${i}">刪除</button></div>${x.d && x.name ? "" : `<p class="mini er">⚠️ ${E(x.raw)}</p>`}</div>`).join("") +
     `<div class="row"><div><label>內容</label><input id="d-text" value="試菜完成"></div><div><label>狀態</label><select id="d-st"><option value="僅記錄">僅記錄（不公開，只計入統計）</option><option value="已發布">已上線（前台顯示內容）</option><option value="待審">待審</option></select></div></div>
 <label style="font-weight:400"><input type="checkbox" id="d-sync" checked> 匯入後同步這些日期的教育局菜單</label><button data-act="dgo">✅ 匯入 ${ok} 筆</button>`; }
-function drawBatch() { const o = $("b-out"); if (!batch.length) { o.innerHTML = '<p class="mu">沒有解析到試菜內容</p>'; return; }
-  o.innerHTML = batch.map((x, i) => `<div class="card2" data-i="${i}"><div class="row"><div><input type="date" data-b="d" value="${x.d}"></div><div><select data-b="name">${repOpts(x.name)}</select></div><div><input data-b="c" value="${E(x.c)}" placeholder="班級"></div><button class="g r" data-bx="${i}">刪除</button></div><textarea data-b="text">${E(x.text)}</textarea>${x.name ? "" : '<p class="mini er">⚠️ 找不到對應家代（可手動選擇，或留空以未指定姓名上線）</p>'}</div>`).join("") + `<button data-act="bgo">✅ 全部一次上線（${batch.length}）</button>`; }
+// LINE 批次：依「這天這位是否已有紀錄」決定預設動作（使用者手動選過就不改）
+const PLACE = /^(試菜完成|已試菜|完成|)$/;
+function bAuto(x) { const ex = recOf(x.name, x.d); x.ex = ex ? ex.ID : "";
+  if (x.actSet && (ex ? ["text", "photo", "skip"] : ["new", "skip"]).includes(x.act)) return;
+  x.act = ex ? (PLACE.test(String(ex["試菜內容"]).trim()) ? "text" : "photo") : "new"; }
+const bTargets = () => batch.filter(x => x.act != "skip").map(x => ({ key: x.k, d: x.d, t: x.t, pics: x.pics, label: `${md(x.d)} ${x.name || (x.c ? x.c + "班" : "未指定")}` }));
+function drawBatch() { const o = $("b-out"); if (!o) return; if (!batch.length) { o.innerHTML = '<p class="mu">沒有解析到試菜內容（試菜心得通常含「試菜／試吃」或多行「菜名：評語」）</p>'; return; }
+  const c = { new: 0, text: 0, photo: 0, skip: 0 }; batch.forEach(x => c[x.act]++);
+  const ds = [...new Set(batch.map(x => x.d))], np = phCount("b"), lp = batch.reduce((a, x) => a + x.pics.reduce((s, p) => s + p.n, 0), 0);
+  const AC = ex => ex ? [["text", "🔄 更新文字＋補照片"], ["photo", "📷 只補照片"], ["skip", "略過"]] : [["new", "➕ 新增"], ["skip", "略過"]];
+  o.innerHTML = `<p class="msg ok">解析到 ${batch.length} 筆（${ds.length} 天）：新增 ${c.new}、更新文字 ${c.text}、只補照片 ${c.photo}、略過 ${c.skip}${lp ? `；LINE 上共有約 ${lp} 張照片` : ""}</p>
+<div class="pool"><b>📷 一次選全部照片</b> <input type="file" id="b-pool" accept="image/*" multiple><p class="mini">依照片日期自動分到同一天的紀錄；同一天多筆時，分給時間最接近的訊息。也可以在每一筆個別選照片。</p>${phPoolHtml("b", bTargets())}</div>
+${batch.map((x, i) => { const ex = x.ex && S.records.find(r => r.ID == x.ex), pics = x.pics.reduce((s, p) => s + p.n, 0);
+  return `<div class="card2 ${x.name || x.act == "skip" ? "" : "bad"} ${x.act == "skip" ? "skip" : ""}" data-i="${i}"><div class="row"><div><input type="date" data-b="d" value="${x.d}"></div><div><select data-b="name">${repOpts(x.name, x.d)}</select></div><div style="max-width:90px"><input data-b="c" value="${E(x.c)}" placeholder="班級"></div><div><select data-b="act">${AC(ex).map(([k, v]) => `<option value="${k}" ${x.act == k ? "selected" : ""}>${v}</option>`).join("")}</select></div><button class="g r" data-bx="${i}">刪除</button></div>
+<p class="mini">${x.name ? `對應方式：${E(x.how || "手動")}` : '<span class="er">⚠️ 找不到對應家代（可手動選擇，或留空以未指定姓名上線）</span>'}${x.who ? `・LINE：${E(x.who)}${x.t ? " " + x.t : ""}` : ""}${pics ? `・LINE 上有 📷 ${pics} 張（${x.pics.map(p => p.t).filter(Boolean).join("、")}）` : ""}${ex ? `・<b>已有紀錄</b>（${E(ex["狀態"])}，📷${H.urls(ex["照片連結"]).length}）` : ""}</p>
+${x.act == "photo" || x.act == "skip" ? `<p class="mini one">${E(x.text.split("\n")[0])}…</p>` : `<textarea data-b="text">${E(x.text)}</textarea>`}
+${x.act == "skip" ? "" : `<div class="mini">這筆的照片：<input type="file" data-bp="${x.k}" accept="image/*" multiple></div>${phThumbs("b", x.k)}`}</div>`; }).join("")}
+<div class="row"><div><label>新增的紀錄狀態</label><select id="b-st"><option value="已發布">直接上線</option><option value="待審">放入待審</option><option value="僅記錄">僅記錄（不公開）</option></select></div></div>
+<label style="font-weight:400"><input type="checkbox" id="b-sync" checked> 送出後同步這些日期的教育局菜單</label>
+<button data-act="bgo">✅ 送出（新增 ${c.new}、更新 ${c.text}、補照片 ${c.photo}；照片共 ${np} 張）</button>`; }
+async function bGo(btn) { const st = $("b-st").value, sync = $("b-sync").checked, act = batch.filter(x => x.act != "skip");
+  if (!act.length) return toast("沒有要送出的資料", 1);
+  const noPh = act.filter(x => x.act == "photo" && !(PH.b.list[x.k] || []).length).length;
+  if (!confirm(`確定送出 ${act.length} 筆、照片 ${phCount("b")} 張？${noPh ? `\n（有 ${noPh} 筆設為「只補照片」但沒有選照片，會略過）` : ""}`)) return;
+  const res = { made: 0, upd: 0, ph: 0, skipped: [] }, days = [...new Set(act.filter(x => x.act == "new").map(x => x.d))];
+  await run(async () => { const news = act.filter(x => x.act == "new");
+    if (news.length) { toast("新增紀錄中…"); const r = await api("rec_add", { items: news.map(x => ({ date: x.d, name: x.name, cls: (repOf(x.name) || {})["班級"] || x.c, text: x.text, status: st, source: "LINE匯入" })) });
+      res.made = r.count; res.skipped = r.skipped || []; news.forEach((x, i) => { const id = r.ids && r.ids[i]; x.act = id ? "photo" : "skip"; x.ex = id || x.ex; x.actSet = 1; }); }
+    for (const x of act.filter(x => x.act == "text")) { await api("rec_update", { id: x.ex, text: x.text }); res.upd++; x.act = "photo"; x.actSet = 1; }
+    const up = act.filter(x => x.act == "photo" && x.ex && (PH.b.list[x.k] || []).length);
+    for (let i = 0; i < up.length; i++) { toast(`上傳照片：第 ${i + 1}/${up.length} 筆…`); res.ph += await phUpload("b", up[i].k, up[i].ex); }
+    if (sync && days.length) await syncMenus(days, false);
+    batch = []; bTxt = ""; PH.b = { list: {}, pool: [] }; await reload(); }, () => `✅ 新增 ${res.made} 筆、更新文字 ${res.upd} 筆、上傳照片 ${res.ph} 張${res.skipped.length ? `；略過重複 ${res.skipped.length} 筆` : ""}`, btn);
+  if (batch.length) { try { await reload(); } catch (e) {} batch.forEach(bAuto); drawBatch(); } }   // 中途失敗：已完成的部分會標成「只補照片／略過」，再按一次只會做剩下的
+// 已登錄紀錄補照片
+const fTargets = () => { const has = new Set(Object.keys(PH.f.list).filter(k => PH.f.list[k].length));
+  return S.records.filter(r => r["狀態"] != "隱藏" && (has.has(r.ID) || ((!fp.from || r["日期"] >= fp.from) && (!fp.to || r["日期"] <= fp.to) && (!fp.no || !H.urls(r["照片連結"]).length))))
+    .sort((a, b) => a["日期"] < b["日期"] ? 1 : a["日期"] > b["日期"] ? -1 : cmpCls(a["班級"], b["班級"])); };
+function drawFill() { const o = $("f-out"); if (!o) return; const rs = fTargets(), tg = rs.map(r => ({ key: r.ID, d: r["日期"], label: `${md(r["日期"])} ${r["姓名"] || r["班級"] || "未指定"}` })), n = phCount("f");
+  o.innerHTML = `<div class="pool"><b>📷 一次選全部照片</b> <input type="file" id="f-pool" accept="image/*" multiple><p class="mini">列表共 ${rs.length} 筆紀錄。照片會分到同一天的紀錄（同一天多筆時先給第一筆，可用「移出」再改放）。</p>${phPoolHtml("f", tg)}</div>
+${rs.slice(0, 80).map(r => `<div class="card2"><div><b>${md(r["日期"])}</b><span class="mu">（${wd(r["日期"])}）</span> ${nm(r["姓名"])} <span class="mu">${E(r["班級"])}</span> ${chipOf(r["狀態"])} <span class="mini">現有 📷${H.urls(r["照片連結"]).length}</span></div><p class="mini one">${E(String(r["試菜內容"]).split("\n")[0]).slice(0, 50)}</p><div class="mini">選照片：<input type="file" data-fp="${r.ID}" accept="image/*" multiple></div>${phThumbs("f", r.ID)}</div>`).join("") || '<div class="empty">這段期間沒有符合的紀錄</div>'}
+${rs.length > 80 ? '<p class="mini">只顯示前 80 筆，請縮小日期範圍。</p>' : ""}<button data-act="fgo" ${n ? "" : "disabled"}>⬆️ 上傳 ${n} 張照片</button>`; }
+async function fGo(btn) { const ks = Object.keys(PH.f.list).filter(k => PH.f.list[k].length); if (!ks.length) return;
+  let n = 0; await run(async () => { for (let i = 0; i < ks.length; i++) { toast(`上傳照片：第 ${i + 1}/${ks.length} 筆…`); n += await phUpload("f", ks[i], ks[i]); } PH.f.pool = []; await reload(); }, () => `✅ 已上傳 ${n} 張照片到 ${ks.length} 筆紀錄`, btn);
+  drawFill(); }
 
 // ---------- 議題 ----------
-const pIss = () => { const e = edit && S.issues.find(i => i.ID == edit) || {};
-  return `<section class="f"><h2>${e.ID ? "編輯議題" : "新增議題"}</h2><div class="row"><div><label>日期</label><input type="date" id="i-d" value="${e["日期"] || S.today}"></div><div><label>標題</label><input id="i-t" value="${E(e["標題"] || "")}" placeholder="例如：螞蟻上樹有油耗味"></div></div>
+let ib = [], ibTxt = "";
+const isf = { q: "", s: "" };
+const ISS_ST = [["auto", "自動（有回覆＝已回覆）"], ["追蹤中", "追蹤中"], ["已回覆", "已回覆"], ["已說明", "已說明"]];
+const issList = () => { const q = isf.q.trim(); return [...S.issues].filter(i => (!isf.s || (isf.s == "hide" ? i["公開"] == "否" : i["狀態"] == isf.s)) && (!q || (i["標題"] + i["摘要"] + i["回覆"]).includes(q))).sort((a, b) => a["日期"] < b["日期"] ? 1 : -1); };
+const pIss = () => { const e = edit && S.issues.find(i => i.ID == edit) || {}, L = issList(), cnt = s => S.issues.filter(i => i["狀態"] == s).length;
+  return fold("iss-line", "📥 LINE 對話批次匯入議題（自動分析・補登・更新）", `<p class="mini">貼上 LINE 對話，或上傳「傳送聊天紀錄」匯出的 .txt。系統會挑出<b>反映、建議、問題，以及營養師／學校的回覆</b>，把同一件事的訊息分在一起，再和既有議題比對：內容相近的建議「更新」（新內容接在原文後面、加上回覆會改成已回覆），其餘建議「新增」。送出前可逐則修改、合併或略過；LINE 名稱與名冊姓名會自動遮成「○○」。</p>
+<textarea id="ib-t" placeholder="貼上 LINE 對話…">${E(ibTxt)}</textarea><div class="mini">或選匯出檔：<input type="file" id="ib-f" accept=".txt,text/plain"></div>
+<div class="row"><div><label>只分析這段日期（選填）</label><input type="date" id="ib-from"></div><div><label>到</label><input type="date" id="ib-to"></div></div>
+<label style="font-weight:400"><input type="checkbox" id="ib-trial" checked> 略過試菜心得（試菜心得請用「補登」的 LINE 批次）</label><button class="g" id="ib-parse">分析</button><div id="ib-out"></div>`)
++ `<section class="f" id="iss-form"><h2>${e.ID ? "編輯議題" : "新增議題"}</h2><div class="row"><div><label>日期</label><input type="date" id="i-d" value="${e["日期"] || S.today}"></div><div><label>標題</label><input id="i-t" value="${E(e["標題"] || "")}" placeholder="例如：螞蟻上樹有油耗味"></div></div>
 <label>反映摘要（不要寫姓名）</label><textarea id="i-s">${E(e["摘要"] || "")}</textarea><label>營養師／學校回覆（未回覆請留空）</label><textarea id="i-r">${E(e["回覆"] || "")}</textarea>
-<div class="row"><div><label>狀態</label><select id="i-st">${["auto", "追蹤中", "已回覆", "已說明"].map(v => `<option value="${v}" ${(e["狀態"] || "auto") == v ? "selected" : ""}>${v == "auto" ? "自動（有回覆＝已回覆）" : v}</option>`).join("")}</select></div><div><label>前台</label><label style="font-weight:400"><input type="checkbox" id="i-pub" ${e["公開"] == "否" ? "" : "checked"}> 公開顯示</label></div></div>
+<div class="row"><div><label>狀態</label><select id="i-st">${ISS_ST.map(([v, l]) => `<option value="${v}" ${(e["狀態"] || "auto") == v ? "selected" : ""}>${l}</option>`).join("")}</select></div><div><label>前台</label><label style="font-weight:400"><input type="checkbox" id="i-pub" ${e["公開"] == "否" ? "" : "checked"}> 公開顯示</label></div></div>
 ${e.ID && H.urls(e["照片連結"]).length ? `<label>已有照片（勾選「移除」後按儲存）</label><div class="pks">${H.urls(e["照片連結"]).map(u => `<div class="pk"><a href="${E(H.big(u))}" target="_blank" rel="noopener"><img src="${E(H.thumb(u))}" loading="lazy" referrerpolicy="no-referrer" alt=""></a><label><input type="checkbox" data-irm="${E(u)}"> 移除</label></div>`).join("")}</div>` : ""}<label>追加照片</label><input type="file" id="i-p" accept="image/*" multiple><div class="th" id="i-th"></div><button id="i-go">💾 儲存</button>${e.ID ? '<button class="g" id="i-new">取消編輯</button>' : ""}</section>
-<h2>全部議題（${S.issues.length}）</h2>${[...S.issues].sort((a, b) => a["日期"] < b["日期"] ? 1 : -1).map(i => `<div class="card2"><div class="dh">${H.chip(i["狀態"])}<b>${E(i["標題"])}</b><span class="mu">${md(i["日期"])}</span>${i["公開"] == "否" ? '<span class="chip in">不公開</span>' : ""}</div><p class="mini">${E(i["摘要"]).slice(0, 80)}</p>${H.urls(i["照片連結"]).length ? `<div class="pks">${H.urls(i["照片連結"]).map(u => `<div class="pk"><a href="${E(H.big(u))}" target="_blank" rel="noopener"><img src="${E(H.thumb(u))}" loading="lazy" referrerpolicy="no-referrer" alt=""></a></div>`).join("")}</div>` : ""}<button class="g" data-ie="${i.ID}">編輯／管理照片</button><button class="g r" data-id2="${i.ID}">刪除</button></div>`).join("")}`; };
+<section class="f"><h2>全部議題（${S.issues.length}）</h2><div class="row"><div><input id="is-q" placeholder="搜尋標題／摘要／回覆" value="${E(isf.q)}"></div></div>
+${seg("isf", isf.s, [["", "全部"], ["追蹤中", `⏳ 追蹤中 ${cnt("追蹤中")}`], ["已回覆", `✅ 已回覆 ${cnt("已回覆")}`], ["已說明", `💡 已說明 ${cnt("已說明")}`], ["hide", "不公開"]])}<p class="mini">顯示 ${L.length} 則</p></section>
+${L.map(i => `<div class="card2"><div class="dh">${H.chip(i["狀態"])}<b>${E(i["標題"])}</b><span class="mu">${md(i["日期"])}</span>${i["公開"] == "否" ? '<span class="chip in">不公開</span>' : ""}</div><p class="mini">${E(i["摘要"]).slice(0, 120)}</p>${i["回覆"] ? `<p class="mini">💬 ${E(i["回覆"]).slice(0, 120)}</p>` : ""}${H.urls(i["照片連結"]).length ? `<div class="pks">${H.urls(i["照片連結"]).map(u => `<div class="pk"><a href="${E(H.big(u))}" target="_blank" rel="noopener"><img src="${E(H.thumb(u))}" loading="lazy" referrerpolicy="no-referrer" alt=""></a></div>`).join("")}</div>` : ""}
+<button class="g" data-ie="${i.ID}">編輯／管理照片</button>${["追蹤中", "已回覆", "已說明"].filter(s => s != i["狀態"]).map(s => `<button class="g" data-ist="${i.ID}|${s}">改為${s}</button>`).join("")}<button class="g" data-ipub="${i.ID}">${i["公開"] == "否" ? "改為公開" : "改為不公開"}</button><button class="g r" data-id2="${i.ID}">刪除</button></div>`).join("") || '<div class="empty">沒有符合的議題</div>'}`; };
+const issPayload = (i, o) => Object.assign({ id: i.ID, date: i["日期"], title: i["標題"], summary: i["摘要"], reply: i["回覆"], status: i["狀態"], public: i["公開"] != "否" }, o);
 function bindIss() {
   $("i-go").onclick = () => { const t = $("i-t").value.trim(); if (!t) return toast("請填標題", 1);
     run(async () => { const photos = []; for (const f of $("i-p").files) { const p = await H.shrink(f); if (p) photos.push(p.b64); }
       await api("issue_save", { id: edit || undefined, date: $("i-d").value, title: t, summary: $("i-s").value.trim(), reply: $("i-r").value.trim(), status: $("i-st").value, public: $("i-pub").checked, photos, removePhotos: [...document.querySelectorAll("[data-irm]:checked")].map(x => x.dataset.irm) }); edit = null; await reload(); }, "✅ 已儲存", $("i-go")); };
   $("i-p").onchange = async e => { const o = []; for (const f of e.target.files) { const p = await H.shrink(f); if (p) o.push(p.u); } $("i-th").innerHTML = o.map(u => `<img src="${u}" alt="">`).join(""); };
-  if ($("i-new")) $("i-new").onclick = () => { edit = null; render(); }; }
+  if ($("i-new")) $("i-new").onclick = () => { edit = null; render(); };
+  $("ib-t").oninput = e => ibTxt = e.target.value;
+  $("ib-f").onchange = e => run(async () => { const f = e.target.files[0]; if (!f) return; ibTxt = $("ib-t").value = await readTxt(f); $("ib-parse").click(); });
+  $("ib-parse").onclick = () => { const lo = $("ib-from").value, hi = $("ib-to").value, msgs = LC.parse($("ib-t").value, S.today).filter(m => (!lo || m.d >= lo) && (!hi || m.d <= hi));
+    ib = LC.issues(msgs, { issues: S.issues, names: S.roster.map(r => r["姓名"]), skipTrial: $("ib-trial").checked }).map(x => Object.assign(x, { d: x.d || S.today, status: "auto", pub: true }));
+    drawIb(); };
+  if (ib.length) drawIb(); }
+function drawIb() { const o = $("ib-out"); if (!o) return; if (!ib.length) { o.innerHTML = '<p class="mu">沒有找到像議題的訊息（需含反映、建議、問題描述或回覆）</p>'; return; }
+  const all = [...S.issues].sort((a, b) => a["日期"] < b["日期"] ? 1 : -1), c = { n: ib.filter(x => x.act == "new").length, s: ib.filter(x => x.act == "skip").length };
+  o.innerHTML = `<p class="msg ok">找到 ${ib.length} 則：新增 ${c.n}、更新既有 ${ib.length - c.n - c.s}、略過 ${c.s}。請逐則確認（特別是標題與是否公開）。</p>` + ib.map((x, i) => { const up = x.act != "new" && x.act != "skip" && S.issues.find(s => s.ID == x.act), ids = new Set(x.match.map(m => m.id));
+    return `<div class="card2 ${x.act == "skip" ? "skip" : ""}" data-i="${i}"><div class="row"><div><select data-ib="act"><option value="new" ${x.act == "new" ? "selected" : ""}>➕ 新增議題</option>${x.match.map(m => `<option value="${m.id}" ${x.act == m.id ? "selected" : ""}>🔄 更新：${E(m.title)}（相似 ${Math.round(m.s * 100)}%）</option>`).join("")}<optgroup label="更新其他既有議題">${all.filter(s => !ids.has(s.ID)).map(s => `<option value="${s.ID}" ${x.act == s.ID ? "selected" : ""}>${md(s["日期"])} ${E(s["標題"])}</option>`).join("")}</optgroup><option value="skip" ${x.act == "skip" ? "selected" : ""}>略過</option></select></div>
+<div style="max-width:170px"><input type="date" data-ib="d" value="${x.d}"></div>${i ? `<button class="g" data-ibm="${i}">⬆ 併入上一則</button>` : ""}</div>
+${x.act == "skip" ? `<p class="mini one">${E(x.title)}：${E(x.summary || x.reply).slice(0, 60)}</p>` : `${up ? `<p class="mini">將更新「<b>${E(up["標題"])}</b>」（${md(up["日期"])}，${E(up["狀態"])}）：下方內容會接在原摘要／回覆後面，重複的句子不再加；標題與日期保留原本的。</p>` : `<label>標題</label><input data-ib="title" value="${E(x.title)}">`}
+<label>反映摘要</label><textarea data-ib="summary">${E(x.summary)}</textarea><label>營養師／學校回覆</label><textarea data-ib="reply" placeholder="（沒有回覆就留空）">${E(x.reply)}</textarea>
+<div class="row"><div><label>狀態</label><select data-ib="status">${ISS_ST.map(([v, l]) => `<option value="${v}" ${x.status == v ? "selected" : ""}>${up && v == "auto" ? "自動（加入回覆→已回覆，否則維持原狀態）" : l}</option>`).join("")}</select></div>${up ? "" : `<div><label>前台</label><label style="font-weight:400"><input type="checkbox" data-ib="pub" ${x.pub ? "checked" : ""}> 公開顯示</label></div>`}</div>`}
+<details><summary class="mini">原始訊息 ${x.raw.length} 則（含姓名，只供核對，不會存檔）</summary><pre>${x.raw.map(m => `${m.d ? md(m.d) : ""} ${m.t} ${E(m.who)}${m.reply ? "【回覆】" : ""}：${E(m.text)}`).join("\n")}</pre></details></div>`; }).join("") + `<button data-act="ibgo">✅ 套用（新增 ${c.n}、更新 ${ib.length - c.n - c.s}）</button>`; }
+function ibGo(btn) { const acc = {}, news = [];
+  ib.filter(x => x.act != "skip").forEach(x => { if (x.act == "new") { if (x.title.trim()) news.push({ date: x.d, title: x.title.trim(), summary: x.summary.trim(), reply: x.reply.trim(), status: x.status, public: x.pub }); return; }
+    const o = S.issues.find(i => i.ID == x.act); if (!o) return; const a = acc[o.ID] || (acc[o.ID] = issPayload(o, {}));
+    const hadReply = !!a.reply; a.summary = LC.merge(a.summary, x.summary); a.reply = LC.merge(a.reply, x.reply);
+    a.status = x.status != "auto" ? x.status : (!hadReply && a.reply && a.status == "追蹤中" ? "已回覆" : a.status); });
+  const items = [...news, ...Object.values(acc)]; if (!items.length) return toast("沒有要套用的議題（新增的要有標題）", 1);
+  if (!confirm(`新增 ${news.length} 則、更新 ${Object.keys(acc).length} 則議題？`)) return;
+  run(async () => { const r = await api("issue_batch", { items }); ib = []; ibTxt = ""; await reload(); return r; }, r => `✅ 已新增 ${r.added} 則、更新 ${r.updated} 則議題`, btn); }
 
 // ---------- 紀錄查詢 ----------
-const pRec = () => { const q = rf.q.trim(); const rs = S.records.filter(r => (!rf.s || r["狀態"] == rf.s) && (!rf.from || r["日期"] >= rf.from) && (!rf.to || r["日期"] <= rf.to) && (!q || (r["姓名"] + r["班級"] + r["試菜內容"]).includes(q))).sort((a, b) => a["日期"] < b["日期"] ? 1 : -1);
+let recShown = [];
+const pRec = () => { const q = rf.q.trim(); const rs = recShown = S.records.filter(r => (!rf.s || r["狀態"] == rf.s) && (!rf.from || r["日期"] >= rf.from) && (!rf.to || r["日期"] <= rf.to) && (!q || (r["姓名"] + r["班級"] + r["試菜內容"]).includes(q))).sort((a, b) => a["日期"] < b["日期"] ? 1 : -1);
   return `<section class="f"><h2>紀錄查詢</h2><div class="row"><div><input id="r-q" placeholder="搜尋姓名／班級／內容" value="${E(rf.q)}"></div><div><select id="r-s"><option value="">全部狀態</option>${["待審", "已發布", "僅記錄", "退回", "隱藏"].map(s => `<option ${rf.s == s ? "selected" : ""}>${s}</option>`).join("")}</select></div></div>
 <div class="row"><div><label>日期（從）</label><input type="date" id="r-from" value="${rf.from}"></div><div><label>日期（到）</label><input type="date" id="r-to" value="${rf.to}"></div></div>
 ${seg("rq", "", [["today", "今天"], ["week", "本週"], ["month", "本月"], ["clear", "不限日期"]])}
-<div class="mini" style="margin-top:6px">共 ${rs.length} 筆${rs.length > rf.n ? `（顯示前 ${rf.n} 筆）` : ""}。點一筆展開，可修改文字、照片或上下架。</div></section>
-${rs.slice(0, rf.n).map(r => { const n = H.urls(r["照片連結"]).length; return `<details class="rvd" data-rid="${r.ID}" ${openRec.has(r.ID) || rs.length == 1 ? "open" : ""}><summary><b>${md(r["日期"])}</b><span class="mu">（${wd(r["日期"])}）</span> ${nm(r["姓名"])} <span class="mu">${E(r["班級"])}</span> ${chipOf(r["狀態"])}${n ? ` <span class="mini">📷${n}</span>` : ""}<span class="mini one">${E(String(r["試菜內容"]).split("\n")[0]).slice(0, 40)}</span></summary>${recCard(r)}</details>`; }).join("") || '<div class="empty">沒有符合的紀錄</div>'}${rs.length > rf.n ? '<button class="g" data-act="more">顯示更多</button>' : ""}`; };
+<div class="mini" style="margin-top:6px">共 ${rs.length} 筆${rs.length > rf.n ? `（顯示前 ${rf.n} 筆）` : ""}。點一筆展開，可修改文字、照片或上下架；勾選左邊方框可多筆一起處理。</div>
+<div class="bulk"><span>已選 <b>${selRec.size}</b> 筆</span><button data-bulk="已發布" ${selRec.size ? "" : "disabled"}>✅ 上線</button><button class="g" data-bulk="僅記錄" ${selRec.size ? "" : "disabled"}>📝 僅記錄</button><button class="g" data-bulk="隱藏" ${selRec.size ? "" : "disabled"}>🔽 下架</button><button class="g r" data-bulk="del" ${selRec.size ? "" : "disabled"}>🗑 刪除</button><button class="g" data-act="selall">全選目前列表</button>${selRec.size ? '<button class="g" data-act="selnone">清除勾選</button>' : ""}</div></section>
+${rs.slice(0, rf.n).map(r => { const n = H.urls(r["照片連結"]).length; return `<div class="rsel"><input type="checkbox" data-sel="${r.ID}" ${selRec.has(r.ID) ? "checked" : ""} aria-label="勾選"><details class="rvd" data-rid="${r.ID}" ${openRec.has(r.ID) || rs.length == 1 ? "open" : ""}><summary><b>${md(r["日期"])}</b><span class="mu">（${wd(r["日期"])}）</span> ${nm(r["姓名"])} <span class="mu">${E(r["班級"])}</span> ${chipOf(r["狀態"])}${n ? ` <span class="mini">📷${n}</span>` : ""}<span class="mini one">${E(String(r["試菜內容"]).split("\n")[0]).slice(0, 40)}</span></summary>${recCard(r)}</details></div>`; }).join("") || '<div class="empty">沒有符合的紀錄</div>'}${rs.length > rf.n ? '<button class="g" data-act="more">顯示更多</button>' : ""}`; };
 
 // ---------- 家代統計 ----------
 function stats() { const today = S.today, wk = H.monday(today), mon = today.slice(0, 8);
@@ -233,6 +351,82 @@ function pDay() { const today = S.today, wk = H.monday(today); let from, to;
   return `<section class="f"><h2>每日輪值對照</h2>${seg("pre", dly.pre, [["week", "本週"], ["prev", "上週"], ["next", "下週"], ["d30", "近30天"], ["all", "全部"]])}
 <label style="font-weight:400;margin-top:8px"><input type="checkbox" id="y-miss" ${dly.miss ? "checked" : ""}> 只看有缺填的日子</label><p class="mini">✅已上線／已完成　⏳待審　↩退回　🔽下架　📝僅記錄　❌缺填　🕓尚未輪到　（點姓名看該家代紀錄）</p>
 ${rows.length ? `<div class="tb-w"><table class="tb"><tr><th>日期</th><th>統計</th><th>輪值家代</th></tr>${rows.map(r => `<tr class="${r.c.miss ? "zero" : ""}"><td style="white-space:nowrap"><b>${md(r.d)}</b>（${wd(r.d)}）</td><td style="white-space:nowrap">應 ${r.ns.length}<br>${r.c.ok ? `✅${r.c.ok} ` : ""}${r.c.wait ? `⏳${r.c.wait} ` : ""}${r.c.miss ? `<span style="color:var(--rd)">❌${r.c.miss}</span>` : ""}</td><td><div class="cxs">${r.ns.map(n => cx(n, r.d, ` <span class="mini">${E((S.schedule.find(x => x.d == r.d && x.n == n) || {}).c || "")}</span>`)).join("")}${r.ex.map(n => cx(n, r.d, "（補登）")).join("")}${!r.ns.length && !r.ex.length ? "—" : ""}</div></td></tr>`).join("")}</table></div>` : '<div class="empty">這段期間沒有資料</div>'}</section>`; }
+
+// ---------- 班表手動調整 ----------
+// se.pend[日期] = 這天調整後的完整名單（尚未儲存）；按「儲存班表」才一次寫回
+const se = { mon: "", sel: "", pend: {} }, ro = { q: "" };
+const origDay = d => [...new Set(S.schedule.filter(x => x.d == d).map(x => x.n))];
+const dayNames = d => d in se.pend ? se.pend[d] : origDay(d);
+const setDay = (d, names) => { names = [...new Set(names.filter(Boolean))]; if (names.join("|") == origDay(d).join("|")) delete se.pend[d]; else se.pend[d] = names; };
+const effSched = () => { const out = S.schedule.filter(x => !(x.d in se.pend)).map(x => ({ d: x.d, n: x.n })); Object.entries(se.pend).forEach(([d, ns]) => ns.forEach(n => out.push({ d, n }))); return out.sort((a, b) => a.d.localeCompare(b.d)); };
+const clsN = n => (repOf(n) || {})["班級"] || (S.schedule.find(x => x.n == n) || {}).c || "";
+const semStart = d => { const y = +d.slice(0, 4), m = +d.slice(5, 7); return m >= 8 ? y + "-08-01" : m == 1 ? (y - 1) + "-08-01" : y + "-02-01"; };
+function pSch() { if (!se.mon) se.mon = S.today.slice(0, 7);
+  const m1 = se.mon + "-01", last = H.addDays(H.addDays(m1, 32).slice(0, 8) + "01", -1), pc = Object.keys(se.pend).sort(), es = effSched(), inMon = es.filter(x => x.d.startsWith(se.mon));
+  const ss = semStart(m1), semCnt = n => es.filter(x => x.n == n && x.d >= ss).length, none = reps().filter(r => !semCnt(r["姓名"])).length;
+  let cal = ""; for (let w = H.monday(m1); w <= last; w = H.addDays(w, 7)) for (let k = 0; k < 5; k++) { const d = H.addDays(w, k), ns = dayNames(d);
+    cal += `<div class="scd ${d.startsWith(se.mon) ? "" : "om"} ${d == se.sel ? "on" : ""} ${d in se.pend ? "chg" : ""} ${d == S.today ? "td" : ""}" data-sd="${d}"><div class="scd-h"><b>${md(d)}</b> <span>${wd(d)}</span>${ns.length ? `<i>${ns.length}</i>` : ""}</div>${ns.map(n => `<span class="scn ${stOf(n, d)}">${E(clsN(n).split("/")[0])} ${E(n)}</span>`).join("")}</div>`; }
+  const sel = se.sel, sn = sel ? dayNames(sel) : [];
+  const addOpts = d => `<option value="">選擇家代…</option>` + [...reps()].filter(r => !dayNames(d).includes(r["姓名"])).sort((a, b) => cmpCls(a["班級"], b["班級"])).map(r => { const n = r["姓名"], nx = es.find(x => x.n == n && x.d >= S.today); return `<option value="${E(n)}">${E(r["班級"])} ${E(n)}（本學期 ${semCnt(n)} 次${nx ? "，下次 " + md(nx.d) : ""}）</option>`; }).join("");
+  const opt = x => `<option value="${x.d}|${E(x.n)}">${md(x.d)}（${wd(x.d)}）${E(clsN(x.n))} ${E(x.n)}</option>`, mList = es.filter(x => x.d >= H.monday(m1) && x.d <= H.addDays(last, 7));
+  return (pc.length ? `<div class="pendbar">📝 有 ${pc.length} 天的變更還沒儲存（${pc.slice(0, 8).map(md).join("、")}${pc.length > 8 ? "…" : ""}）<button data-act="ssave">💾 儲存班表</button><button class="g" data-act="sundo">放棄變更</button></div>` : "")
++ `<section class="f"><h2>🗓️ 輪值班表</h2><div class="st"><div><b>${new Set(inMon.map(x => x.d)).size}</b>本月排班天數</div><div><b>${inMon.length}</b>本月人次</div><div><b>${none}</b>本學期未排班家代</div></div>
+<div class="mnav"><button class="g" data-act="smon" data-v="-1">◀ 上個月</button><input type="month" id="se-mon" value="${se.mon}"><button class="g" data-act="smon" data-v="1">下個月 ▶</button><button class="g" data-act="smon" data-v="0">本月</button></div>
+<p class="mini">點日期可新增、移除、改日期。改完按上方「儲存班表」一次寫回（家代連結會立刻依新班表開放填寫）。顏色：✅已填　⏳待審　❌缺填　灰色＝尚未輪到。</p>
+<div class="scal"><div class="scw">一</div><div class="scw">二</div><div class="scw">三</div><div class="scw">四</div><div class="scw">五</div>${cal}</div></section>
+${sel ? `<section class="f" id="se-ed"><h2>✏️ ${md(sel)}（${wd(sel)}）輪值 ${sn.length} 位 ${sel in se.pend ? '<span class="chip wait">未儲存</span>' : ""}</h2>
+${sn.map((n, i) => { const r = recOf(n, sel); return `<div class="sce"><span class="cx ${stOf(n, sel)}">${EMO[stOf(n, sel)]} ${E(clsN(n))} ${E(n)}</span>${r ? `<span class="mini">已有紀錄（${E(r["狀態"])}）</span>` : ""}<label class="mini">改到 <input type="date" data-smv="${E(n)}"></label>${i ? `<button class="g" data-sup="${E(n)}">↑</button>` : ""}<button class="g r" data-srm="${E(n)}">移除</button></div>`; }).join("") || '<p class="mini">這天沒有排班</p>'}
+<div class="row"><div><select id="se-add">${addOpts(sel)}</select></div><div style="flex:none"><button data-act="sadd">＋ 加入這天</button></div></div>
+<div class="row"><div><label>把這天整組複製到</label><input type="date" id="se-cp"></div><div style="flex:none;align-self:flex-end"><button class="g" data-act="scopy">複製</button><button class="g r" data-act="sclear">清空這天</button><button class="g" data-act="sclose">關閉</button></div></div></section>` : ""}
+${fold("sch-tools", "🔁 調換・代班・文字匯入・匯出", `<label>兩人調換輪值日（例如互相代班）</label><div class="row"><div><select id="se-sa"><option value="">第一位…</option>${mList.map(opt).join("")}</select></div><div><select id="se-sb"><option value="">第二位…</option>${mList.map(opt).join("")}</select></div><div style="flex:none"><button class="g" data-act="sswap">⇄ 調換</button></div></div>
+<label>找人代班（把某人某天換成另一位）</label><div class="row"><div><select id="se-ra"><option value="">原本輪值…</option>${mList.map(opt).join("")}</select></div><div><select id="se-rb"><option value="">換成…</option>${[...reps()].sort((a, b) => cmpCls(a["班級"], b["班級"])).map(r => `<option value="${E(r["姓名"])}">${E(r["班級"])} ${E(r["姓名"])}</option>`).join("")}</select></div><div style="flex:none"><button class="g" data-act="srep">代班</button></div></div>
+<label>貼上文字加入班表 <span class="mini">（每行「日期 姓名 姓名…」或「日期 班級」）</span></label><textarea id="se-txt" placeholder="12/7 王小明 李美麗&#10;2026/12/8 206 312"></textarea>
+<div class="row"><div><select id="se-mode"><option value="add">追加到當天（保留原本的人）</option><option value="replace">取代當天名單</option></select></div><div style="flex:none"><button class="g" data-act="stxt">加入（儲存前可再檢查）</button></div></div>
+<label>清空一段期間</label><div class="row"><div><input type="date" id="se-cf"></div><div><input type="date" id="se-ct"></div><div style="flex:none"><button class="g r" data-act="sclr">清空</button></div></div>
+<button class="g" data-act="scsv">⬇️ 匯出班表 CSV</button>`)}
+${fold("rs", "📥 用 Excel 匯入輪值班表與家代名冊", `<p class="mini">選擇「輪值表.xlsx」與「家長代表名冊.xlsx」。檔案只在你的裝置解析，姓名只存進私有試算表。重新匯入會保留每位家代原本的個人連結。</p>
+<label>輪值表</label><input type="file" id="xs" accept=".xlsx,.xls"><label>家長代表名冊</label><input type="file" id="xr" accept=".xlsx,.xls">
+<label>班表匯入方式</label><select id="xmode"><option value="range">只取代檔案涵蓋的日期區間（其他日期保留）</option><option value="all">整份取代</option><option value="add">只追加（不刪除既有）</option><option value="none">只更新名冊，不動班表</option></select><button id="xgo">解析並匯入</button>`)}
+${fold("roster", `👪 家代名冊維護（${S.roster.length} 位）`, `<div class="row"><div><label>姓名</label><input id="ro-n"></div><div><label>班級 <span class="mini">（兩個孩子用 / 分隔，如 206/412）</span></label><input id="ro-c" placeholder="206"></div><div style="flex:none;align-self:flex-end"><button data-act="roadd">＋ 新增家代</button></div></div>
+<div class="row" style="margin-top:8px"><div><input id="ro-q" placeholder="搜尋姓名／班級" value="${E(ro.q)}"></div></div>
+<div class="tb-w"><table class="tb cards"><tr><th>班級</th><th>姓名</th><th>本學期排班／已試菜</th><th></th></tr>${S.roster.filter(r => !ro.q.trim() || (r["姓名"] + r["班級"]).includes(ro.q.trim())).sort((a, b) => cmpCls(a["班級"], b["班級"])).map(r => { const n = r["姓名"];
+  return `<tr data-ro="${E(n)}"><td data-l="班級"><input data-rc value="${E(r["班級"])}" style="max-width:110px"></td><td data-l="姓名"><input data-rn value="${E(n)}" style="max-width:140px">${r["啟用"] == "否" ? " <span class='chip in'>停用</span>" : ""}</td><td data-l="排班／已試">${semCnt(n)}／${S.records.filter(x => x["姓名"] == n && DONE.has(x["狀態"])).length}</td><td class="acts"><button class="g" data-rsv="${E(n)}">💾 儲存</button><button class="g" data-en="${E(n)}" data-v="${r["啟用"] == "否" ? 1 : 0}">${r["啟用"] == "否" ? "啟用" : "停用"}</button><button class="g r" data-rdel="${E(n)}">刪除</button></td></tr>`; }).join("")}</table></div>
+<p class="mini">改班級或姓名後按「儲存」：班表與該家代的試菜紀錄會一起更新。刪除家代會一併移除他的班表，試菜紀錄保留。</p>`)}`; }
+function bindSch() {
+  $("se-mon").onchange = e => { if (e.target.value) { se.mon = e.target.value; render(); } };
+  $("xgo").onclick = () => run(async () => { if (!$("xs").files[0] || !$("xr").files[0]) throw new Error("請選擇輪值表與名冊兩個檔案"); await xlsxLib();
+    const aoa = async f => { const wb = XLSX.read(await f.arrayBuffer(), { type: "array" }); return wb.SheetNames.map(n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true })); };
+    const res = parseRS(await aoa($("xs").files[0]), (await aoa($("xr").files[0]))[0]), mode = $("xmode").value; if (!res.schedule.length && mode != "none") throw new Error("沒有解析到任何輪值，請確認檔案格式");
+    const ds = res.schedule.map(x => x.date).sort(), how = { all: "整份取代舊班表", range: `取代 ${ds[0] ? md(ds[0]) : ""}～${ds.length ? md(ds[ds.length - 1]) : ""} 的班表`, add: "追加到現有班表", none: "只更新名冊" }[mode];
+    if (Object.keys(se.pend).length && !confirm("班表還有未儲存的手動變更，匯入後會被放棄。要繼續嗎？")) return null;
+    if (!confirm(`解析到家代 ${new Set(res.roster.map(x => x.name)).size} 位、${new Set(ds).size} 天共 ${res.schedule.length} 筆輪值（${res.missing.length} 個名字不在名冊，多為行政代表，會略過）。\n要${how}嗎？`)) return null;
+    const r = await api("rs_import", { roster: res.roster, schedule: res.schedule, schMode: mode }); se.pend = {}; await reload(); return r; }, r => r ? `✅ 新增 ${r.added} 位、更新 ${r.updated} 位，班表共 ${r.schedule} 筆` : "", $("xgo")); }
+// 文字 → [{d,names}]：日期＋姓名，或日期＋班級（依名冊找人）
+function schFromText(txt) { const rows = parseDone(txt, S.roster, [], S.today), out = {}, bad = [];
+  rows.forEach(x => { let n = x.name; if (!n && x.c) { const m = reps().filter(r => String(r["班級"]).split("/").some(k => k.startsWith(x.c))); if (m.length == 1) n = m[0]["姓名"]; }
+    if (x.d && n) (out[x.d] = out[x.d] || []).push(n); else bad.push(x.raw); });
+  return { out, bad }; }
+async function schAct(t) { const a = t.dataset.act, sel = se.sel;
+  if (a == "smon") { const v = +t.dataset.v; se.mon = v ? H.addDays(se.mon + "-15", v * 30).slice(0, 7) : S.today.slice(0, 7); return render(); }
+  if (a == "sclose") { se.sel = ""; return render(); }
+  if (a == "sadd") { const n = $("se-add").value; if (!n) return toast("請選擇家代", 1); setDay(sel, [...dayNames(sel), n]); return render(); }
+  if (a == "sclear") { if (!confirm(`清空 ${md(sel)} 的輪值？（儲存前可放棄）`)) return; setDay(sel, []); return render(); }
+  if (a == "scopy") { const d = $("se-cp").value; if (!d) return toast("請選擇日期", 1); setDay(d, [...dayNames(d), ...dayNames(sel)]); toast(`已複製到 ${md(d)}（尚未儲存）`); return render(); }
+  if (a == "sswap" || a == "srep") { const A = $(a == "sswap" ? "se-sa" : "se-ra").value, B = $(a == "sswap" ? "se-sb" : "se-rb").value; if (!A || !B) return toast("請選擇兩邊", 1);
+    const [da, na] = A.split("|"); if (a == "srep") { if (dayNames(da).includes(B)) return toast(`${B} 這天已經在班表`, 1); setDay(da, dayNames(da).map(n => n == na ? B : n)); toast(`${md(da)}：${na} → ${B}（尚未儲存）`); return render(); }
+    const [db, nb] = B.split("|"); if (A == B || na == nb) return toast("請選兩位不同的家代", 1);
+    if (da == db) return toast("同一天不用調換", 1); if (dayNames(db).includes(na) || dayNames(da).includes(nb)) return toast("調換後會有人同一天重複，請確認", 1);
+    setDay(da, dayNames(da).map(n => n == na ? nb : n)); setDay(db, dayNames(db).map(n => n == nb ? na : n)); toast(`已調換：${na} ↔ ${nb}（尚未儲存）`); return render(); }
+  if (a == "stxt") { const { out, bad } = schFromText($("se-txt").value), mode = $("se-mode").value, ds = Object.keys(out); if (!ds.length) return toast("沒有解析到日期與家代", 1);
+    ds.forEach(d => setDay(d, mode == "replace" ? out[d] : [...dayNames(d), ...out[d]])); toast(`已加入 ${ds.length} 天（尚未儲存）${bad.length ? `；${bad.length} 行看不懂：${bad.slice(0, 2).join("／")}` : ""}`, bad.length > 0); se.mon = ds.sort()[0].slice(0, 7); return render(); }
+  if (a == "sclr") { const f = $("se-cf").value, to = $("se-ct").value; if (!f || !to || f > to) return toast("請選擇起訖日期", 1); const ds = [...new Set(effSched().filter(x => x.d >= f && x.d <= to).map(x => x.d))];
+    if (!ds.length) return toast("這段期間沒有排班", 1); if (!confirm(`清空 ${md(f)}～${md(to)} 共 ${ds.length} 天的輪值？（儲存前可放棄）`)) return; ds.forEach(d => setDay(d, [])); return render(); }
+  if (a == "scsv") return dl("輪值班表.csv", csv([["日期", "星期", "班級", "姓名"], ...effSched().map(x => [x.d.replace(/-/g, "/"), wd(x.d), clsN(x.n), x.n])]));
+  if (a == "sundo") { if (confirm("放棄所有未儲存的班表變更？")) { se.pend = {}; render(); } return; }
+  if (a == "ssave") { const days = Object.keys(se.pend).sort().map(d => ({ date: d, names: se.pend[d] }));
+    return run(async () => { const r = await api("sch_save", { days }); se.pend = {}; await reload(); return r; }, r => `✅ 已儲存 ${r.days} 天的變更，班表共 ${r.schedule} 筆`, t); }
+  if (a == "roadd") { const n = $("ro-n").value.trim(), c = $("ro-c").value.trim(); if (!n || !c) return toast("請填姓名與班級", 1);
+    return run(async () => { await api("rep_add", { name: n, cls: c }); await reload(); }, `✅ 已新增 ${n}，可到「家代與設定」複製他的連結`, t); } }
 
 // ---------- 家代與設定 ----------
 const link = r => new URL("rep.html?t=" + r["Token"], location.href).href;
@@ -285,17 +479,10 @@ ${seg("mq", "", [["d1", "今天"], ["d14", "近14天"], ["d30", "近30天"], ["m
 <div class="tb-w"><table class="tb cards"><tr><th>日期</th><th>菜色</th><th>熱量</th><th>平台菜單</th><th>平台照片</th><th></th></tr>${menus.map(m => { let n = 0, nut = null, pl = 0; try { n = JSON.parse(m["平台照片"] || "[]").length; nut = JSON.parse(m["營養"] || "null"); pl = JSON.parse(m["平台菜色"] || "[]").length; } catch (e) {}
   const sel = (k, v, dis) => `<select data-${k}="${m["日期"]}" ${dis ? "disabled" : ""}>${[["自動", "自動"], ["是", "顯示"], ["否", "不顯示"]].map(([a, b]) => `<option value="${a}" ${(v || "自動") == a ? "selected" : ""}>${b}</option>`).join("")}</select>`;
   return `<tr><td data-l="日期" style="white-space:nowrap">${md(m["日期"])}（${wd(m["日期"])}）</td><td data-l="菜色">${E(m["菜色"])}${m["來源"] == "幹部" ? ' <span class="chip in">手動</span>' : ""}</td><td data-l="熱量">${nut && nut.cal ? Math.round(nut.cal) + " 大卡" : "—"}</td><td data-l="平台菜單">${pl ? sel("ms", m["顯示菜單"]) : "—"}</td><td data-l="平台照片">${n ? sel("mps", m["顯示照片"]) + ` <span class="mini">${n}張</span>` : "—"}</td><td class="acts"><button class="g" data-me="${m["日期"]}">✏️ 手動菜色</button></td></tr>`; }).join("") || '<tr><td colspan="6" class="mu">尚無菜單</td></tr>'}</table></div>`)
-+ fold("rs", "📅 匯入輪值班表與家代名冊", `<p class="mini">選擇「輪值表.xlsx」與「家長代表名冊.xlsx」。檔案只在你的裝置解析，姓名只會存進私有試算表，不會出現在前台。重新匯入會保留每位家代原本的個人連結。</p>
-<label>輪值表</label><input type="file" id="xs" accept=".xlsx,.xls"><label>家長代表名冊</label><input type="file" id="xr" accept=".xlsx,.xls"><button id="xgo">解析並匯入</button>`)
++ fold("bk", "💾 備份與匯出", `<p class="mini">下載目前所有資料留存（含姓名，請妥善保管；不含家代個人連結）。班表與名冊的匯入、手動調整請到「🗓️ 班表」。</p><button class="g" data-act="bk">⬇️ 全部資料 JSON</button><button class="g" data-act="bkrec">⬇️ 試菜紀錄 CSV</button><button class="g" data-act="bkiss">⬇️ 議題 CSV</button>`)
 + fold("v2", "📦 匯入 v2 舊資料", `<p class="mini">把 v2 的「試菜」「反映」分頁搬進 v3（全部以已上線匯入）。</p><label style="font-weight:400"><input type="checkbox" id="mg-f"> 強制匯入（v3 已有資料時）</label><button id="mg">匯入舊資料</button>`)
 + fold("sys", "🔧 系統狀態", `<button class="g" id="sy">檢查</button><pre id="sy-o" style="display:none"></pre><p class="mini">網頁版本：${FRONT}　後端版本：${E(S.version)}</p>`); }
 function bindSet() {
-  const lib = () => window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
-  const aoa = async f => { const wb = XLSX.read(await f.arrayBuffer(), { type: "array" }); return wb.SheetNames.map(n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true })); };
-  $("xgo").onclick = () => run(async () => { if (!$("xs").files[0] || !$("xr").files[0]) throw new Error("請選擇輪值表與名冊兩個檔案"); await lib();
-    const res = parseRS(await aoa($("xs").files[0]), (await aoa($("xr").files[0]))[0]); if (!res.schedule.length) throw new Error("沒有解析到任何輪值，請確認檔案格式");
-    if (!confirm(`解析到家代 ${new Set(res.roster.map(x => x.name)).size} 位、${new Set(res.schedule.map(x => x.date)).size} 天共 ${res.schedule.length} 筆輪值（${res.missing.length} 個名字不在名冊，多為行政代表，會略過）。\n要匯入並取代舊班表嗎？`)) return null;
-    const r = await api("rs_import", { roster: res.roster, schedule: res.schedule }); await reload(); return r; }, r => r ? `✅ 新增 ${r.added} 位、更新 ${r.updated} 位，班表 ${r.schedule} 筆` : "", $("xgo"));
   $("mg").onclick = () => run(async () => { const r = await api("migrate_v2", { force: $("mg-f").checked }); await reload(); return r; }, r => `✅ 已匯入紀錄 ${r.records} 筆、議題 ${r.issues} 則`, $("mg"));
   const detail = r => `<details><summary class="mini">技術細節（平日也失敗時，請把這段貼給開發者）</summary><pre>${E([...(r.log || []), ...(r.clog || [])].join("\n"))}\n\n${E(r.raw || "")}</pre></details>`;
   const showM = r => r.plat.length && !r.failed ? `<p class="msg ok">✅ ${md(r.date)}：${E(r.dishes)}（${r.via ? "由這台裝置的瀏覽器取得" : "由伺服器取得"}${r.source == "幹部" ? "，保留手動菜色" : ""}；平台照片 ${r.pics.length} 張）</p>${H.platMenu(r.plat)}${H.nutHtml(r.nut)}${H.moeGal(r.pics, false)}`
@@ -318,7 +505,7 @@ function bindSet() {
 const pane = $("pane"), cp = s => navigator.clipboard.writeText(s).then(() => toast("已複製"), () => toast("複製失敗，請手動複製", 1)), repOf = n => S.roster.find(x => x["姓名"] == n);
 pane.addEventListener("click", async e => { const t = e.target;
   if (t.closest("[data-a]") && t.closest(".rv")) return recAct(t.closest("[data-a]"));
-  const sg = t.closest(".seg button"); if (sg) { const k = sg.parentNode.dataset.seg, v = sg.dataset.v; if (k == "pre") dly.pre = v; if (k == "sf") sts.f = v; if (k == "sper") sts.per = v; if (k == "ssort") sts.sort = v;
+  const sg = t.closest(".seg button"); if (sg) { const k = sg.parentNode.dataset.seg, v = sg.dataset.v; if (k == "pre") dly.pre = v; if (k == "sf") sts.f = v; if (k == "sper") sts.per = v; if (k == "ssort") sts.sort = v; if (k == "isf") isf.s = v;
     const T = S.today, mon = H.monday(T), m1 = T.slice(0, 8) + "01", eom = d => H.addDays(H.addDays(d.slice(0, 8) + "28", 4).slice(0, 8) + "01", -1);
     if (k == "ld") lk.d = { today: T, tmr: H.addDays(T, 1), clear: "" }[v];
     if (k == "rq") [rf.from, rf.to] = { today: [T, T], week: [mon, H.addDays(mon, 6)], month: [m1, eom(T)], clear: ["", ""] }[v];
@@ -340,13 +527,41 @@ pane.addEventListener("click", async e => { const t = e.target;
   if (act == "csv") dl("家代試菜統計.csv", csv([["班級", "姓名", "已試菜次數", "排班次數", "缺填次數", "最近試菜", "下次輪值", "已試菜日期", "缺填日期"], ...statRows().map(x => [x.c, x.n, x.done.length, x.sd.length, x.miss.length, x.last ? mdd(x.last) : "", x.next ? mdd(x.next) : "", x.done.map(mdd).join(","), x.miss.map(mdd).join(",")])]));
   if (act == "csv2") dl("試菜逐筆清單.csv", csv(dateRows()));
   if (act == "lcsv") dl("家代連結.csv", csv([["班級", "姓名", "連結"], ...linkRows().map(({ r }) => [r["班級"], r["姓名"], link(r)])]));
-  if (act == "bgo") run(async () => { const items = batch.map(x => { const rp = repOf(x.name); return { date: x.d, name: x.name, cls: rp ? rp["班級"] : x.c, text: x.text, status: "已發布" }; });
-    const r = await api("rec_add", { items }), ds = [...new Set(items.map(x => x.date))]; batch = []; const m = await syncMenus(ds, false); await reload(); return { r, m }; }, ({ r, m }) => `✅ 已上線 ${r.count} 筆${r.skipped.length ? "，略過重複 " + r.skipped.length + " 筆" : ""}；菜單 ${m.ok} 天`, t);
   if (act == "dgo") { const rows = dn.filter(x => x.d && x.name); if (!rows.length) return toast("沒有可匯入的資料", 1); if (!confirm(`匯入 ${rows.length} 筆？`)) return;
     run(async () => { const items = rows.map(x => ({ date: x.d, name: x.name, cls: (repOf(x.name) || {})["班級"] || "", text: $("d-text").value.trim() || "試菜完成", status: $("d-st").value, source: "幹部匯入" }));
       const sync = $("d-sync").checked, r = await api("rec_add", { items }); dn = []; let m = { ok: 0 }; if (sync) m = await syncMenus([...new Set(items.map(x => x.date))], false); await reload(); return { r, m, sync }; },
       ({ r, m, sync }) => `✅ 已匯入 ${r.count} 筆${r.skipped.length ? "，略過重複 " + r.skipped.length + " 筆" : ""}${sync ? "；菜單 " + m.ok + " 天" : ""}`, t); }
-  if (t.dataset.bx != null) { batch.splice(+t.dataset.bx, 1); drawBatch(); }
+  if (t.dataset.bx != null) { const [x] = batch.splice(+t.dataset.bx, 1); if (x) delete PH.b.list[x.k]; drawBatch(); }
+  if (act == "bgo") return bGo(t);
+  if (act == "fgo") return fGo(t);
+  if (act == "ibgo") return ibGo(t);
+  if (act && /^(smon|sclose|sadd|sclear|scopy|sswap|srep|stxt|sclr|scsv|sundo|ssave|roadd)$/.test(act)) return schAct(t);
+  if (act == "remind") return remind();
+  if (act == "selall") { recShown.forEach(r => selRec.add(r.ID)); return render(); }
+  if (act == "selnone") { selRec.clear(); return render(); }
+  if (act == "bk") { const strip = r => { const o = Object.assign({}, r); delete o.Token; delete o._r; return o; };
+    const j = { exported: new Date().toISOString(), version: S.version, records: S.records.map(strip), issues: S.issues.map(strip), schedule: S.schedule, roster: S.roster.map(strip), menu: S.menu.map(strip) };
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(j, null, 1)], { type: "application/json" })); a.download = `試菜系統備份_${S.today}.json`; a.click(); return; }
+  if (act == "bkrec") return dl(`試菜紀錄_${S.today}.csv`, csv([["日期", "星期", "班級", "姓名", "狀態", "來源", "試菜內容", "照片數", "照片連結", "填報時間", "審核時間", "審核備註"], ...[...S.records].sort((a, b) => a["日期"].localeCompare(b["日期"])).map(r => [r["日期"], wd(r["日期"]), r["班級"], r["姓名"], r["狀態"], r["來源"], r["試菜內容"], H.urls(r["照片連結"]).length, r["照片連結"], r["填報時間"], r["審核時間"], r["審核備註"]])]));
+  if (act == "bkiss") return dl(`議題_${S.today}.csv`, csv([["日期", "標題", "反映摘要", "回覆", "狀態", "公開", "照片連結", "更新時間"], ...[...S.issues].sort((a, b) => a["日期"].localeCompare(b["日期"])).map(i => [i["日期"], i["標題"], i["摘要"], i["回覆"], i["狀態"], i["公開"], i["照片連結"], i["更新時間"]])]));
+  const sd = t.closest("[data-sd]"); if (sd) { se.sel = se.sel == sd.dataset.sd ? "" : sd.dataset.sd; render(); const ed = $("se-ed"); if (ed && se.sel) ed.scrollIntoView({ behavior: "smooth", block: "nearest" }); return; }
+  if (t.dataset.srm) { setDay(se.sel, dayNames(se.sel).filter(n => n != t.dataset.srm)); return render(); }
+  if (t.dataset.sup) { const a = dayNames(se.sel), k = a.indexOf(t.dataset.sup); if (k > 0) { [a[k - 1], a[k]] = [a[k], a[k - 1]]; setDay(se.sel, a); } return render(); }
+  if (t.dataset.bulk) { const ids = [...selRec].filter(id => S.records.some(r => r.ID == id)), v = t.dataset.bulk; if (!ids.length) return;
+    if (!confirm(v == "del" ? `確定刪除 ${ids.length} 筆紀錄與照片？無法復原。` : `把 ${ids.length} 筆改為「${v == "已發布" ? "已上線" : v == "隱藏" ? "下架" : v}」？`)) return;
+    return run(async () => { const r = await api("rec_bulk", v == "del" ? { ids, del: true } : { ids, status: v }); selRec.clear(); await reload(); return r; }, r => `✅ 已處理 ${r.count} 筆`, t); }
+  if (t.dataset.phx) { const [sc, key, j] = t.dataset.phx.split("|"), a = PH[sc].list[key] || [], [p] = a.splice(+j, 1); if (p) PH[sc].pool.push(p); return sc == "b" ? drawBatch() : drawFill(); }
+  if (t.dataset.ibm) { const i = +t.dataset.ibm, a = ib[i - 1], b = ib[i]; a.summary = LC.merge(a.summary, b.summary); a.reply = LC.merge(a.reply, b.reply); a.raw = a.raw.concat(b.raw); ib.splice(i, 1); return drawIb(); }
+  if (t.dataset.ist) { const [id, st] = t.dataset.ist.split("|"), i = S.issues.find(x => x.ID == id); return run(async () => { await api("issue_save", issPayload(i, { status: st })); await reload(); }, `已改為「${st}」`, t); }
+  if (t.dataset.ipub) { const i = S.issues.find(x => x.ID == t.dataset.ipub); return run(async () => { await api("issue_save", issPayload(i, { public: i["公開"] == "否" })); await reload(); }, "已更新", t); }
+  if (t.dataset.rsv) { const tr = t.closest("tr"), n = t.dataset.rsv, c = tr.querySelector("[data-rc]").value.trim(), nn = tr.querySelector("[data-rn]").value.trim(), r = repOf(n);
+    if (!c || !nn) return toast("姓名與班級不能空白", 1); if (c == r["班級"] && nn == n) return toast("沒有變更");
+    if (Object.keys(se.pend).length) return toast("請先儲存或放棄班表的未儲存變更", 1);
+    if (nn != n && !confirm(`把「${n}」改名為「${nn}」？班表與試菜紀錄會一起更新。`)) return;
+    return run(async () => { await api("rep_set", { name: n, cls: c, rename: nn }); await reload(); }, "✅ 已更新", t); }
+  if (t.dataset.rdel) { const n = t.dataset.rdel; if (Object.keys(se.pend).length) return toast("請先儲存或放棄班表的未儲存變更", 1);
+    if (!confirm(`刪除家代「${n}」？他的班表會一併移除，試菜紀錄保留；個人連結立即失效。`)) return;
+    return run(async () => { await api("rep_delete", { name: n }); await reload(); }, "已刪除", t); }
   if (t.dataset.dx != null) { dn.splice(+t.dataset.dx, 1); drawDone(); }
   if (t.dataset.ie) { edit = t.dataset.ie; render(); scrollTo(0, 0); }
   if (t.dataset.id2 && confirm("確定刪除這則議題？")) run(async () => { await api("issue_delete", { id: t.dataset.id2 }); await reload(); }, "已刪除");
@@ -357,14 +572,35 @@ pane.addEventListener("click", async e => { const t = e.target;
 let dbt; const later = fn => { clearTimeout(dbt); dbt = setTimeout(fn, 350); }, keep = id => { render(); const i = $(id); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } };
 pane.addEventListener("input", e => { const t = e.target, i = t.closest(".card2")?.dataset.i;
   if (t.id == "r-q") { rf.q = t.value; later(() => keep("r-q")); } if (t.id == "s-q") { sts.q = t.value; later(() => keep("s-q")); } if (t.id == "l-q") { lk.q = t.value; later(() => keep("l-q")); }
-  if (t.dataset.b && i != null) batch[i][t.dataset.b] = t.value; if (t.dataset.d && i != null) { dn[i][t.dataset.d] = t.value; } });
+  if (t.id == "is-q") { isf.q = t.value; later(() => keep("is-q")); } if (t.id == "ro-q") { ro.q = t.value; later(() => keep("ro-q")); }
+  if (t.dataset.b && i != null && batch[i]) batch[i][t.dataset.b] = t.value; if (t.dataset.d && i != null) { dn[i][t.dataset.d] = t.value; }
+  if (t.dataset.ib && i != null && ib[i]) ib[i][t.dataset.ib] = t.type == "checkbox" ? t.checked : t.value; });
 pane.addEventListener("change", e => { const t = e.target, i = t.closest(".card2")?.dataset.i;
   if (t.dataset.d && i != null) { dn[i][t.dataset.d] = t.value; drawDone(); }
+  if (t.dataset.b && i != null && batch[i]) { const x = batch[i], k = t.dataset.b; x[k] = t.value;
+    if (k == "act") x.actSet = 1; if (k == "name") { x.how = t.value ? "手動" : ""; if (t.value) x.c = String((repOf(t.value) || {})["班級"] || x.c).split("/")[0]; }
+    if (k == "d" || k == "name") bAuto(x); if (k != "text" && k != "c") drawBatch(); }
+  if (t.dataset.ib && i != null && ib[i]) { ib[i][t.dataset.ib] = t.type == "checkbox" ? t.checked : t.value; if (t.dataset.ib == "act") drawIb(); }
+  if (t.dataset.sel) { t.checked ? selRec.add(t.dataset.sel) : selRec.delete(t.dataset.sel); render(); }
+  if (t.dataset.smv && t.value) { const n = t.dataset.smv, d = t.value; if (d == se.sel) return; if (dayNames(d).includes(n)) return toast(`${n} 在 ${md(d)} 已經有排班`, 1);
+    setDay(se.sel, dayNames(se.sel).filter(x => x != n)); setDay(d, [...dayNames(d), n]); toast(`${n}：${md(se.sel)} → ${md(d)}（尚未儲存）`); render(); }
+  if (t.dataset.bp && t.files.length) { phAddTo("b", t.dataset.bp, [...t.files]).then(drawBatch); }
+  if (t.dataset.fp && t.files.length) { phAddTo("f", t.dataset.fp, [...t.files]).then(drawFill); }
+  if (t.id == "b-pool" && t.files.length) { toast("讀取照片日期中…"); phPool("b", [...t.files], bTargets()).then(r => { toast(`已自動分配 ${r.ok} 張${r.left ? `，${r.left} 張待手動選擇` : ""}`, r.left > 0); drawBatch(); }); }
+  if (t.id == "f-pool" && t.files.length) { toast("讀取照片日期中…"); const tg = fTargets().map(r => ({ key: r.ID, d: r["日期"] }));
+    phPool("f", [...t.files], tg).then(r => { toast(`已自動分配 ${r.ok} 張${r.left ? `，${r.left} 張待手動選擇` : ""}`, r.left > 0); drawFill(); }); }
+  if (t.dataset.phm && t.value) { const [sc, j] = t.dataset.phm.split("|"), [p] = PH[sc].pool.splice(+j, 1); if (p && t.value != "__del") (PH[sc].list[t.value] = PH[sc].list[t.value] || []).push(p); sc == "b" ? drawBatch() : drawFill(); }
   ({ "r-from": () => { rf.from = t.value; render(); }, "r-to": () => { rf.to = t.value; render(); }, "m-mon": () => { mm.mon = t.value; render(); }, "r-s": () => { rf.s = t.value; render(); }, "s-sort": () => { sts.sort = t.value; render(); }, "s-grade": () => { sts.grade = t.value; render(); }, "s-f": () => { sts.f = t.value; render(); }, "s-per": () => { sts.per = t.value; render(); },
     "l-grade": () => { lk.grade = t.value; render(); }, "l-d": () => { lk.d = t.value; render(); }, "l-f": () => { lk.f = t.value; render(); }, "l-sort": () => { lk.sort = t.value; render(); }, "y-miss": () => { dly.miss = t.checked; render(); } }[t.id] || (() => {}))(); });
 pane.addEventListener("toggle", e => { const t = e.target;
   if (t.dataset && t.dataset.fold) { t.open ? folds.add(t.dataset.fold) : folds.delete(t.dataset.fold); try { localStorage.setItem("dmpa_fold", JSON.stringify([...folds])); } catch (x) {} }
   if (t.dataset && t.dataset.rid) t.open ? openRec.add(t.dataset.rid) : openRec.delete(t.dataset.rid); }, true);
+// 未填提醒：近 3 個有排班的日子（含今天），還沒填寫的家代
+function remind() { const ds = [...new Set(S.schedule.map(x => x.d))].filter(d => d <= S.today).sort().reverse().slice(0, 3).reverse();
+  const lines = ds.map(d => { const ns = dutyNames(d).filter(n => ["miss", "today"].includes(stOf(n, d))); return ns.length ? `${md(d)}（${wd(d)}）${ns.map(n => `${n}（${(repOf(n) || {})["班級"] || ""}）`).join("、")}` : ""; }).filter(Boolean);
+  if (!lines.length) return toast("近 3 個輪值日都已填寫 🎉");
+  cp(`【營養午餐試菜提醒】\n${lines.join("\n")}\n以上家長代表辛苦了！還沒填寫試菜心得的話，麻煩用個人專屬連結補填（輪值後 ${2} 天內可補填），謝謝 🙏`); }
+addEventListener("beforeunload", e => { if (Object.keys(se.pend).length || batch.length || ib.length) { e.preventDefault(); e.returnValue = ""; } });
 addEventListener("scroll", () => { $("top").style.display = scrollY > 700 ? "block" : "none"; }, { passive: true });
 $("top").onclick = () => scrollTo({ top: 0, behavior: "smooth" });
 pane.addEventListener("change", e => { const t = e.target; const d = t.dataset.ms || t.dataset.mps; if (!d) return;
