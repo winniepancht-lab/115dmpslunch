@@ -46,7 +46,17 @@ const gradeOf = c => (String(c || "").match(/[1-6]/) || [""])[0], GN = { 1: "一
 const ck = c => { const m = String(c || "").split("/")[0].match(/(\d)(\d{2})([A-Za-z]?)/); return m ? [+m[1], +m[2], m[3]] : [9, 99, ""]; };
 const cmpCls = (a, b) => { const x = ck(a), y = ck(b); return x[0] - y[0] || x[1] - y[1] || x[2].localeCompare(y[2]); };
 const DONE = new Set(["待審", "已發布", "僅記錄"]), EMO = { ok: "✅", wait: "⏳", in: "↩", hide: "🔽", rec: "📝", miss: "❌", today: "🕓", later: "🕓" };
-const stOf = (n, d) => { const r = S.records.find(x => x["姓名"] == n && x["日期"] == d && x["狀態"] != "隱藏") || S.records.find(x => x["姓名"] == n && x["日期"] == d);
+// 某家代某輪值日的紀錄：①同名同日 ②同日、沒填姓名但班級相符的補登（如 LINE 匯入沒對到人、v2 舊資料）
+// ③同名、補登在輪值日前後 3 天內（實際試菜日和班表不同），且那天不是他另一個輪值日；只算給最近的輪值日 → 都算已完成，不算缺填
+const dayGap = (a, b) => Math.abs((new Date(a + "T12:00:00Z") - new Date(b + "T12:00:00Z")) / 864e5);
+const recFor = (n, d) => { if (!n) return null; const R = S.records, pick = f => R.find(x => f(x) && x["狀態"] != "隱藏") || R.find(f), nm_ = x => String(x["姓名"] || "").trim();
+  let r = pick(x => nm_(x) == n && x["日期"] == d); if (r) return r;
+  const cls = String((repOf(n) || {})["班級"] || "").split("/").filter(c => c.length >= 3);
+  r = pick(x => !nm_(x) && x["日期"] == d && String(x["班級"] || "").split("/").some(k => k.length >= 3 && cls.some(c => c.startsWith(k) || k.startsWith(c)))); if (r) return r;
+  const mine = new Set(S.schedule.filter(x => x.n == n).map(x => x.d));
+  const near = x => [...mine].sort((a, b) => dayGap(a, x["日期"]) - dayGap(b, x["日期"]) || a.localeCompare(b))[0];   // 一筆補登只算給最近的那個輪值日
+  return pick(x => nm_(x) == n && !mine.has(x["日期"]) && dayGap(x["日期"], d) <= 3 && near(x) == d) || null; };
+const stOf = (n, d) => { const r = recFor(n, d);
   if (!r) return d < S.today ? "miss" : d == S.today ? "today" : "later"; return { "待審": "wait", "已發布": "ok", "退回": "in", "隱藏": "hide", "僅記錄": "rec" }[r["狀態"]]; };
 const cx = (n, d, extra) => `<span class="cx ${stOf(n, d)}" ${n ? `data-go="${E(n)}"` : ""}>${EMO[stOf(n, d)]} ${E(n)}${extra || ""}</span>`;
 const pend = () => S.records.filter(r => r["狀態"] == "待審");
@@ -103,7 +113,7 @@ async function recAct(b) {
 // ---------- 待審核＋總覽 ----------
 function pPend() {
   const p = pend().sort((a, b) => a["日期"] < b["日期"] ? 1 : -1), today = S.schedule.filter(x => x.d == S.today), wk = H.monday(S.today);
-  const missWk = stats().reduce((a, x) => a + x.sdAll.filter(d => d >= wk && d < S.today && !S.records.some(r => r["姓名"] == x.n && r["日期"] == d)).length, 0), trk = S.issues.filter(i => i["狀態"] == "追蹤中").length;
+  const missWk = stats().reduce((a, x) => a + x.sdAll.filter(d => d >= wk && d < S.today && !recFor(x.n, d)).length, 0), trk = S.issues.filter(i => i["狀態"] == "追蹤中").length;
   return `<div class="st"><div><b>${p.length}</b>⏳ 待審核</div><div><b>${today.filter(x => stOf(x.n, S.today) != "today").length}/${today.length}</b>📅 今日已填</div><div><b>${missWk}</b>❌ 本週缺填</div><div><b>${trk}</b>💬 追蹤中議題</div></div>
 ${today.length ? `<section class="f"><h2>今日輪值（${md(S.today)}）</h2><div class="cxs">${today.map(x => cx(x.n, S.today, ` <span class="mini">${E(x.c)}</span>`)).join("")}</div><button class="g" data-act="todayqr">📱 今日試菜代表 QR Code</button><button class="g" data-act="remind">📋 複製未填提醒（近 3 個輪值日）</button></section>` : `<section class="f"><h2>今日輪值</h2><p class="mini">今天沒有排班。</p><button class="g" data-act="remind">📋 複製未填提醒（近 3 個輪值日）</button></section>`}
 <section class="f"><h2>待審核（${p.length}）</h2>${p.length ? `<button data-act="all">✅ 全部核可上線（${p.length}）</button><span class="mini">逐筆檢查文字與照片後，也可一次上線</span>` : '<div class="empty">🎉 沒有待審核的紀錄</div>'}</section><div class="rvs">${p.map(recCard).join("")}</div>`; }
@@ -318,7 +328,7 @@ function stats() { const today = S.today, wk = H.monday(today), mon = today.slic
   const inP = d => sts.per == "all" || (sts.per == "week" && d >= wk && d <= H.addDays(wk, 6)) || (sts.per == "month" && d.startsWith(mon.slice(0, 7))) || (sts.per == "d30" && d >= H.addDays(today, -30) && d <= today) || (sts.per == "d7" && d >= H.addDays(today, -7) && d <= today);
   return reps().map(r => { const n = r["姓名"], sdAll = S.schedule.filter(x => x.n == n).map(x => x.d).sort(), rec = S.records.filter(x => x["姓名"] == n), have = new Set(rec.map(x => x["日期"])),
       doneAll = rec.filter(x => DONE.has(x["狀態"])).map(x => x["日期"]).sort(), done = doneAll.filter(inP), sd = sdAll.filter(inP);
-    return { n, c: r["班級"], g: gradeOf(r["班級"]), sdAll, sd, done, doneAll, miss: sd.filter(d => d < today && !have.has(d)), next: sdAll.find(d => d >= today) || "", last: doneAll[doneAll.length - 1] || "" }; }); }
+    return { n, c: r["班級"], g: gradeOf(r["班級"]), sdAll, sd, done, doneAll, miss: sd.filter(d => d < today && !have.has(d) && !recFor(n, d)), next: sdAll.find(d => d >= today) || "", last: doneAll[doneAll.length - 1] || "" }; }); }
 const SORTS = [["cls", "班級"], ["name", "姓名"], ["done", "已試菜次數"], ["last", "最近試菜日"], ["miss", "缺填次數"], ["sched", "排班次數"], ["next", "下次輪值日"]];
 function statRows() { const q = sts.q.trim(), today = S.today, soon = H.addDays(today, 7);
   const rows = stats().filter(x => (!sts.grade || x.g == sts.grade) && (!q || (x.n + x.c).includes(q)) && ({ all: 1, zero: !x.doneAll.length, some: x.doneAll.length > 0, miss: x.miss.length > 0, nosch: !x.sdAll.length, soon: x.next && x.next <= soon }[sts.f]));
@@ -339,7 +349,7 @@ function dateRows() { const names = new Set(statRows().map(x => x.n)), SL = { ok
   S.schedule.forEach(x => { if (names.has(x.n) && !seen.has(x.d + "|" + x.n)) { seen.add(x.d + "|" + x.n); rows.push({ d: x.d, n: x.n, c: x.c, sch: "是" }); } });
   S.records.forEach(r => { const n = r["姓名"], k = r["日期"] + "|" + n; if (!n || !names.has(n) || seen.has(k)) return; seen.add(k); rows.push({ d: r["日期"], n, c: r["班級"], sch: "否" }); });
   rows.sort((a, b) => a.d.localeCompare(b.d) || cmpCls(a.c, b.c));
-  return [["日期", "星期", "班級", "姓名", "狀態", "是否排班", "來源", "填報時間", "審核時間"], ...rows.map(x => { const r = S.records.find(y => y["姓名"] == x.n && y["日期"] == x.d && y["狀態"] != "隱藏") || S.records.find(y => y["姓名"] == x.n && y["日期"] == x.d) || {};
+  return [["日期", "星期", "班級", "姓名", "狀態", "是否排班", "來源", "填報時間", "審核時間"], ...rows.map(x => { const r = recFor(x.n, x.d) || {};
     return [x.d.replace(/-/g, "/"), wd(x.d), x.c, x.n, SL[stOf(x.n, x.d)], x.sch, r["來源"] || "", r["填報時間"] || "", r["審核時間"] || ""]; })]; }
 
 // ---------- 每日輪值對照 ----------
@@ -435,7 +445,7 @@ function linkRows() { const q = lk.q.trim(), sc = n => S.schedule.filter(x => x.
     .sort((a, b) => lk.sort == "name" ? a["姓名"].localeCompare(b["姓名"], "zh-Hant") : cmpCls(a["班級"], b["班級"])).map(r => ({ r, sc: sc(r["姓名"]), dn: dn_(r["姓名"]) })); }
 // ---- QR Code 圖卡：【yyyy/mm/dd 試菜代表】＋班級姓名
 const nextDuty = n => (S.schedule.filter(x => x.n == n && x.d >= S.today).map(x => x.d).sort()[0]) || "";
-const qrDate = n => lk.d || nextDuty(n) || S.today;
+const qrDate = n => lk.d || nextDuty(n) || "";   // 沒有排班就不寫日期
 function qrCard(r, date) { const W = 640, c = document.createElement("canvas"), x = c.getContext("2d"), q = QR.make(link(r)), px = Math.floor(470 / (q.size + 8)), qs = (q.size + 8) * px, H0 = 120 + qs + 190;
   c.width = W; c.height = H0; x.fillStyle = "#fff8ef"; x.fillRect(0, 0, W, H0);
   x.fillStyle = "#fff"; x.strokeStyle = "#f0e3d2"; x.lineWidth = 4; const rr = (a, b, w, h, k) => { x.beginPath(); x.moveTo(a + k, b); x.arcTo(a + w, b, a + w, b + h, k); x.arcTo(a + w, b + h, a, b + h, k); x.arcTo(a, b + h, a, b, k); x.arcTo(a, b, a + w, b, k); x.closePath(); };
@@ -444,7 +454,7 @@ function qrCard(r, date) { const W = 640, c = document.createElement("canvas"), 
   x.fillStyle = "#3f7ddb"; x.font = `700 30px ${F}`; x.fillText("🍱 東門國小 營養午餐試菜", W / 2, 70);
   x.fillStyle = "#8a869a"; x.font = `400 20px ${F}`; x.fillText("掃描 QR Code 填寫試菜紀錄", W / 2, 102);
   QR.draw(x, q, (W - qs) / 2, 116, px);
-  const y0 = 116 + qs + 52; x.fillStyle = "#ef6f5e"; x.font = `700 34px ${F}`; x.fillText(`【${date.replace(/-/g, "/")} 試菜代表】`, W / 2, y0);
+  const y0 = 116 + qs + 52; x.fillStyle = "#ef6f5e"; x.font = `700 34px ${F}`; x.fillText(date ? `【${date.replace(/-/g, "/")} 試菜代表】` : "【營養午餐試菜代表】", W / 2, y0);
   x.fillStyle = "#3a3748"; x.font = `700 38px ${F}`; x.fillText(`${r["班級"]} ${r["姓名"]}`, W / 2, y0 + 54);
   x.fillStyle = "#8a869a"; x.font = `400 19px ${F}`; x.fillText("個人專屬連結，請勿轉傳給其他人", W / 2, y0 + 96);
   return c; }
@@ -513,7 +523,7 @@ pane.addEventListener("click", async e => { const t = e.target;
     return render(); }
   const th = t.closest("th[data-sort]"); if (th) { const k = th.dataset.sort; if (sts.sort == k) sts.dir *= -1; else { sts.sort = k; sts.dir = /done|miss|sched|last/.test(k) ? -1 : 1; } return render(); }
   if (t.dataset.me) { const m = S.menu.find(x => x["日期"] == t.dataset.me), v = prompt(`修改 ${md(t.dataset.me)} 的菜色（用「、」分隔）`, m ? m["菜色"] : ""); if (v != null && v.trim()) run(async () => { await api("menu_set", { date: t.dataset.me, dishes: v.trim(), source: "幹部" }); await reload(); }, "已更新菜色"); return; }
-  if (t.dataset.qr) { const r = repOf(t.dataset.qr), d = qrDate(r["姓名"]); return qrModal(qrCard(r, d), `QR_${d}_${r["班級"].replace(/\//g, "-")}_${r["姓名"]}.png`, `${d} 試菜代表 ${r["班級"]} ${r["姓名"]}`); }
+  if (t.dataset.qr) { const r = repOf(t.dataset.qr), d = qrDate(r["姓名"]); return qrModal(qrCard(r, d), `QR_${d ? d + "_" : ""}${r["班級"].replace(/\//g, "-")}_${r["姓名"]}.png`, `${d ? d + " " : ""}試菜代表 ${r["班級"]} ${r["姓名"]}`); }
   if (t.dataset.act == "dayqr" || t.dataset.act == "todayqr") { const d = t.dataset.act == "todayqr" ? S.today : lk.d, ns = [...new Set(S.schedule.filter(x => x.d == d).map(x => x.n))], rs = ns.map(repOf).filter(Boolean).sort((a, b) => cmpCls(a["班級"], b["班級"]));
     if (!rs.length) return toast("這天沒有排班的家代", 1); return qrModal(qrSheet(rs, d), `QR_${d}_試菜代表.png`, `${d} 營養午餐試菜代表`); }
   if (t.dataset.act == "resetall") { const v = prompt(`將重設全部 ${S.roster.length} 位家代的連結與 QR Code，舊的立即失效。\n確定請輸入「重設」：`); if (v == null) return; if (v.trim() != "重設") return toast("輸入不正確，未重設", 1);
