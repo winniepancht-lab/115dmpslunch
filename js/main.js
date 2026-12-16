@@ -32,7 +32,7 @@ function render() {
   if (!D.length && !Q.length) { $("view").innerHTML = `<div class="empty">🌱 ${+mo}月還沒有紀錄</div>`; return; }
   const photos = D.reduce((a, x) => a + x.ph.length, 0), track = Q.filter(q => q.s == "追蹤中").length;
   let h = `<div class="st"><div><b>${D.length}</b>試菜天數</div><div><b>${D.reduce((a, x) => a + x.reps.length, 0)}</b>✏️ 代表回報</div><div><b>${photos}</b>📷 照片</div><div><b>${Q.length}</b>💬 反映事項</div>${track ? `<div><b>${track}</b>⏳ 追蹤中</div>` : ""}</div>`;
-  if (Q.length) h += `<h2>家長反映與校方回覆</h2><div class="qa">${[...Q].reverse().map(q => H.qaCard(q)).join("")}</div>`;
+  if (Q.length) h += `<h2>家長反映與校方回覆 <a class="mu" href="issues.html" style="font-size:.85rem;font-weight:400">搜尋全部議題 →</a></h2><div class="qa">${[...Q].reverse().map(q => H.qaCard(q)).join("")}</div>`;
   if (D.length) {
     const wm = {}; D.forEach(x => (wm[H.monday(x.d)] = wm[H.monday(x.d)] || []).push(x));
     const ks = Object.keys(wm).sort().reverse();

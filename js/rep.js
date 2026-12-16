@@ -25,8 +25,10 @@ ${ed.length > 1 ? `<label>輪值日期</label><select id="d">${ed.map(o => `<opt
    : `<div class="empty">🌱 目前沒有需要填寫的輪值日${info.upcoming.length ? `<br>下一次輪值：<b>${info.upcoming.map(d => md(d) + "（" + wd(d) + "）").join("、")}</b>` : ""}</div>`}
 ${done.length ? `<section class="f"><h2>已完成</h2><ul class="hi">${done.map(o => `<li>${md(o.d)}　${ST[o.s] || E(o.s)}</li>`).join("")}</ul></section>` : ""}
 ${ed.length && info.upcoming.length ? `<p class="mini" style="text-align:center">下一次輪值：${info.upcoming.slice(0, 3).map(d => md(d) + "（" + wd(d) + "）").join("、")}</p>` : ""}
+${reportHtml()}
 ${info.history.length ? `<section class="f"><h2>我的歷史紀錄 <small class="mu">（僅供查看）</small></h2>${info.history.map(h => `<details class="hd"><summary>${md(h.d)}（${wd(h.d)}）　${ST[h.s] || E(h.s)}${SRC(h.src)}</summary>
 ${h.note ? `<p class="mini">幹部備註：${E(h.note)}</p>` : ""}<div class="ht">${E(h.text || "（無文字內容）").replace(/\n/g, "<br>")}</div>${h.ph.length ? H.gal(h.ph, "real") : ""}</details>`).join("")}</section>` : ""}`;
+  bindReport();
   if (!ed.length) return;
   const cur = () => ed.find(x => x.d == $("d").value), ta = $("tx");
   const useMenu = () => !!$("um") && $("um").checked && cur().plat && cur().plat.length;
@@ -59,5 +61,24 @@ ${o.pics && o.pics.length ? `<label><input type="checkbox" id="up" ${o.usePics =
     } catch (e) { m.className = "msg er"; m.textContent = "⚠️ " + (e.message === "Failed to fetch" ? "無法確認是否成功，請稍後重新整理確認，避免重複送出" : e.message); b.disabled = false; }
   };
 }
+// ---- 提報議題／反映事項（任何一天都可以提報，送出後由幹部查證、彙整轉達）----
+const PROG = { "待查證": "🔎 幹部查證中", "已轉達": "📨 已轉達校方／廠商", "已回覆": "💬 已取得回覆", "持續追蹤": "⏳ 持續追蹤", "結案": "🏁 已結案" };
+let rpics = [];
+const reportHtml = () => `<details class="f rp"><summary><h2 style="display:inline-flex;margin:4px 0">📣 提報議題／反映事項</h2></summary>
+<p class="mini">午餐有食安、份量、溫度、過敏或流程上的問題，可以在這裡提報（不限輪值日）。<b>非緊急事項</b>由幹部查證、彙整後統一轉達學校／營養師，並在「議題追蹤」頁更新進度，<b>不會即時回覆</b>。若有孩子身體不適等<b>緊急狀況</b>，請直接聯繫導師或學校健康中心。</p>
+<label>事件發生日期</label><input type="date" id="rd" value="${info.today}" max="${info.today}">
+<label>議題分類</label><select id="rc">${H.CATS.map(c => `<option>${c}</option>`).join("")}</select>
+<label>具體情況描述</label><textarea id="rt" placeholder="例如：今天的魚排中心還是粉紅色、沒有熟透，同桌好幾位小朋友都有發現。（請描述事實，不要寫孩子或其他人的姓名）"></textarea>
+<label>📷 現場照片（選填，最多 4 張；只拍餐點，避免拍到人臉與名牌）</label><input type="file" id="rp" accept="image/*" multiple><div class="th" id="rth"></div>
+<button id="rgo">送出提報</button><div class="msg" id="rm"></div>
+<p class="mini">提報內容只有幹部看得到；整理後如需公開，會去識別化（不會出現您的姓名與班級）。</p></details>
+${info.myIssues && info.myIssues.length ? `<section class="f"><h2>我提報的議題</h2><ul class="hi">${info.myIssues.map(x => `<li>${md(x.d)}　<b>${E(x.title)}</b><br><span class="mini">${x.merged ? `已併入「${E(x.mergedTitle)}」・` : ""}${PROG[x.prog] || E(x.prog)}${x.pub ? '・<a href="issues.html">已公開於議題頁</a>' : ""}</span></li>`).join("")}</ul></section>` : ""}`;
+function bindReport() { if (!$("rgo")) return;
+  $("rp").onchange = async e => { rpics = []; const fs = [...e.target.files].slice(0, 4); for (const f of fs) { const p = await H.shrink(f); if (p) rpics.push(p); } $("rth").innerHTML = rpics.map(p => `<img src="${p.u}" alt="">`).join(""); if (e.target.files.length > 4) $("rm").textContent = "最多 4 張，只會上傳前 4 張"; };
+  $("rgo").onclick = async () => { const m = $("rm"), b = $("rgo"), t = $("rt").value.trim(); if (t.length < 5) { m.className = "msg er"; m.textContent = "請描述具體情況"; return; }
+    b.disabled = true; m.className = "msg"; m.textContent = "送出中…";
+    try { const r = await post({ type: "report", t: tok, date: $("rd").value, cat: $("rc").value, text: t, photos: rpics.map(p => p.b64) }); if (r.status !== "success") throw new Error(r.message);
+      rpics = []; await load(); $("app").insertAdjacentHTML("afterbegin", '<div class="msg ok">✅ 已收到您的提報，幹部查證後會統一轉達並更新進度，謝謝您！</div>'); scrollTo(0, 0);
+    } catch (e) { m.className = "msg er"; m.textContent = "⚠️ " + (e.message === "Failed to fetch" ? "無法確認是否成功，請稍後重新整理確認，避免重複送出" : e.message); b.disabled = false; } }; }
 load();
 })();

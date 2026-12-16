@@ -3,13 +3,18 @@
 // 部署：部署 → 管理部署作業 → 鉛筆圖示 → 版本選「新版本」→ 部署（網址不變）。KEY 沿用原本的指令碼屬性。
 // 試算表「不要」發布到網路，也不要分享給別人；所有資料只由這支程式讀寫。
 
-const VERSION = '3.5';
+const VERSION = '3.6';
 const TZ = 'Asia/Taipei';
 const PHOTO_FOLDER = '東門試菜照片';
 const WINDOW_DAYS = 2;   // 家代可在輪值日當天起、往後 2 天內補填
 const S_REC = '紀錄', S_ISS = '議題', S_SCH = '班表', S_ROS = '家代名冊', S_MENU = '菜單';
 const REC_COLS = ['ID', '日期', '姓名', '班級', '年級', '填報時間', '試菜內容', '照片連結', '狀態', '審核備註', '審核時間', '來源', '菜單圖片', '使用平台照片', '使用平台菜單'];
-const ISS_COLS = ['ID', '日期', '標題', '摘要', '回覆', '狀態', '照片連結', '公開', '建立時間', '更新時間'];
+const ISS_COLS = ['ID', '日期', '標題', '摘要', '回覆', '狀態', '照片連結', '公開', '建立時間', '更新時間', '分類', '進度', '時間軸', '問答', '佐證', '置頂', '重大', '合併至', '來源', '提報人', '班級'];
+// 議題：內部「進度」五段 → 前台只看到三種狀態燈號
+const PROG = ['待查證', '已轉達', '已回覆', '持續追蹤', '結案'];
+const CATS = ['食安與衛生', '菜色與份量', '溫度與供餐時間', '特殊飲食／過敏', '制度與流程', '其他'];
+const TL_KINDS = ['通報', '查核', '說明', '改善', '進度', '提報'];
+const REPORT_PER_DAY = 5;   // 每位家代每天最多提報幾則
 const SCH_COLS = ['日期', '姓名', '班級'];
 const ROS_COLS = ['姓名', '班級', '年級', 'Token', '啟用', '建立時間'];
 const MENU_COLS = ['日期', '菜色', '來源', '更新時間', '平台照片', '顯示照片', '平台菜色', '顯示菜單', '營養', '食材'];
@@ -186,8 +191,10 @@ function publicData_() {
     }
     return o;
   });
-  const q = rows_(tbl_(S_ISS, ISS_COLS)).filter(function (r) { return r['公開'] !== '否'; }).map(function (r) {
-    return { '日期': ds_(r['日期']), '標題': r['標題'], '反映摘要': r['摘要'], '營養師回覆': r['回覆'], '狀態': r['狀態'], '照片連結': r['照片連結'] };
+  // 只輸出公開、沒有被合併的議題；不含提報人、班級、來源、內部進度
+  const q = rows_(tbl_(S_ISS, ISS_COLS)).filter(function (r) { return r['公開'] !== '否' && !r['合併至'] && progOf_(r) !== '待查證'; }).map(function (r) {
+    return { 'ID': r['ID'], '日期': ds_(r['日期']), '標題': r['標題'], '反映摘要': r['摘要'], '營養師回覆': r['回覆'], '狀態': pubSt_(progOf_(r)), '照片連結': r['照片連結'],
+      '分類': r['分類'], '時間軸': r['時間軸'], '問答': r['問答'], '佐證': r['佐證'], '置頂': r['置頂'], '重大': r['重大'], '更新時間': String(r['更新時間'] || '').slice(0, 10) };
   });
   return { status: 'success', version: VERSION, l: l, q: q };
 }
@@ -214,6 +221,11 @@ function repInfo_(tok) {
       return { d: d, s: r ? r['狀態'] : '', locked: lockedRec(r), text: r ? r['試菜內容'] : '', note: r ? r['審核備註'] : '', nph: r && r['照片連結'] ? r['照片連結'].split(',').filter(Boolean).length : 0, menu: m.dishes || '', menuSrc: m.source || '', plat: m.plat || [], pics: m.pics || [], nut: m.nut || null, usePics: !r || r['使用平台照片'] !== '否', useMenu: !r || r['使用平台菜單'] !== '否' };
     }),
     upcoming: sched.filter(function (d) { return d > today; }).slice(0, 5),
+    myIssues: rows_(tbl_(S_ISS, ISS_COLS)).filter(function (r) { return r['來源'] === '家代提報' && r['提報人'] === rep['姓名']; })
+      .sort(function (a, b) { return String(a['建立時間']) < String(b['建立時間']) ? 1 : -1; }).slice(0, 20).map(function (r) {
+        const m = r['合併至'] ? rows_(tbl_(S_ISS, ISS_COLS)).filter(function (x) { return x['ID'] === r['合併至']; })[0] : null, src = m || r;
+        return { d: ds_(r['日期']), title: r['標題'], cat: r['分類'], prog: progOf_(src), merged: !!m, mergedTitle: m ? m['標題'] : '', pub: src['公開'] !== '否' && progOf_(src) !== '待查證' };
+      }),
     history: mine.sort(function (a, b) { return ds_(a['日期']) < ds_(b['日期']) ? 1 : -1; }).slice(0, 40).map(function (r) {
       return { d: ds_(r['日期']), s: r['狀態'], src: r['來源'] || '', note: r['審核備註'], text: r['試菜內容'], ph: String(r['照片連結'] || '').split(',').filter(Boolean) };
     })
@@ -324,31 +336,87 @@ function menuSet_(b) {
   if (ex) set_(t, ex._r, o); else add_(t, o);
   return { status: 'success' };
 }
-function issueSave_(b) {
-  const t = tbl_(S_ISS, ISS_COLS), d = ds_(b.date || today_()), photos = savePhotos_(b.photos, d);
-  const status = b.status && b.status !== 'auto' ? b.status : (b.reply ? '已回覆' : '追蹤中');
-  const o = { '日期': d, '標題': b.title, '摘要': b.summary || '', '回覆': b.reply || '', '狀態': status, '公開': b.public === false ? '否' : '是', '更新時間': now_() };
-  if (b.id) {
-    const r = recById_(t, b.id); if (!r) return err_('找不到這則議題');
-    let ph = r['照片連結'].split(',').filter(Boolean);
-    (b.removePhotos || []).forEach(function (u) { trashPhotos_(u); ph = ph.filter(function (x) { return x !== u; }); });
-    if (photos) ph = ph.concat(photos.split(','));
-    o['照片連結'] = ph.join(','); set_(t, r._r, o);
-  } else { o['ID'] = id_(); o['照片連結'] = photos; o['建立時間'] = now_(); add_(t, o); }
-  return { status: 'success' };
+// ---------- 議題 ----------
+function progOf_(r) {   // 舊資料沒有「進度」：依舊的狀態推算
+  if (r['進度'] && PROG.indexOf(r['進度']) >= 0) return r['進度'];
+  return r['狀態'] === '追蹤中' ? '已轉達' : r['狀態'] === '已結案' ? '結案' : r['狀態'] ? '已回覆' : '待查證';
 }
-function issueBatch_(b) {   // LINE 對話分析後的議題：一次新增／更新多則（不含照片）
+function pubSt_(p) { return p === '結案' ? '已結案' : p === '已回覆' ? '已回覆' : '追蹤中'; }
+function cleanTl_(a) { return (a || []).slice(0, 60).map(function (x) { return { d: ds_(x.d || ''), k: TL_KINDS.indexOf(x.k) >= 0 ? x.k : '進度', t: String(x.t || '').slice(0, 3000) }; }).filter(function (x) { return x.t.trim(); })
+  .sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; }); }
+function cleanQa_(a) { return (a || []).slice(0, 40).map(function (x) { return { q: String(x.q || '').slice(0, 500), a: String(x.a || '').slice(0, 3000) }; }).filter(function (x) { return x.q.trim(); }); }
+function cleanCats_(a) { return (Array.isArray(a) ? a : String(a || '').split(',')).map(function (x) { return String(x).trim(); }).filter(function (x) { return CATS.indexOf(x) >= 0; }).join(','); }
+// 存議題：只更新有傳的欄位。photos（base64）＋caption → 佐證；removePhotos 會從照片連結與佐證都移除
+function issueSave_(b) {
+  const t = tbl_(S_ISS, ISS_COLS), ex = b.id ? recById_(t, b.id) : null; if (b.id && !ex) return err_('找不到這則議題');
+  const d = ds_(b.date || (ex && ex['日期']) || today_()), o = { '更新時間': now_() };
+  if (b.date != null) o['日期'] = d;
+  if (b.title != null) o['標題'] = String(b.title).slice(0, 80);
+  if (b.summary != null) o['摘要'] = String(b.summary).slice(0, 3000);
+  if (b.reply != null) o['回覆'] = String(b.reply).slice(0, 3000);
+  if (b.public != null) o['公開'] = b.public === false ? '否' : '是';
+  if (b.tags != null) o['分類'] = cleanCats_(b.tags);
+  if (b.tl != null) o['時間軸'] = JSON.stringify(cleanTl_(b.tl));
+  if (b.qa != null) o['問答'] = JSON.stringify(cleanQa_(b.qa));
+  if (b.pin != null) o['置頂'] = b.pin ? '是' : '';
+  if (b.major != null) o['重大'] = b.major ? '是' : '';
+  // 進度：新版傳 prog；舊版只傳 status（auto＝有回覆就是已回覆）
+  let prog = PROG.indexOf(b.prog) >= 0 ? b.prog : null;
+  if (!prog && b.status != null) prog = b.status === 'auto' || !b.status ? (b.reply ? '已回覆' : (ex ? progOf_(ex) : '已轉達')) : b.status === '追蹤中' ? '已轉達' : b.status === '已結案' ? '結案' : '已回覆';
+  if (!prog && !ex) prog = '待查證';
+  if (prog) { o['進度'] = prog; o['狀態'] = pubSt_(prog); }
+  let ph = ex ? String(ex['照片連結'] || '').split(',').filter(Boolean) : [], ev = ex ? jsonOf_(ex['佐證'], []) : [];
+  (b.removePhotos || []).forEach(function (u) { trashPhotos_(u); ph = ph.filter(function (x) { return x !== u; }); ev = ev.filter(function (x) { return x.u !== u; }); });
+  (b.captions || []).forEach(function (c) { ev.forEach(function (x) { if (x.u === c.u) x.c = String(c.c || '').slice(0, 100); }); });
+  const add = savePhotos_(b.photos, d); if (add) add.split(',').forEach(function (u) { ev.push({ u: u, c: String(b.caption || '').slice(0, 100) }); });
+  o['照片連結'] = ph.join(','); o['佐證'] = JSON.stringify(ev);
+  if (ex) set_(t, ex._r, o);
+  else { o['ID'] = id_(); o['建立時間'] = now_(); o['日期'] = d; o['來源'] = b.source || '幹部'; if (o['公開'] == null) o['公開'] = '否'; add_(t, o); return { status: 'success', id: o['ID'] }; }
+  return { status: 'success', id: ex['ID'] };
+}
+function issueBatch_(b) {   // LINE 對話分析後勾選的議題：一次新增／更新多則（不含照片）
   let added = 0, updated = 0;
   (b.items || []).forEach(function (x) {
-    if (!x || !x.title) return;
-    const r = issueSave_({ id: x.id || undefined, date: x.date, title: String(x.title).slice(0, 80), summary: String(x.summary || '').slice(0, 3000), reply: String(x.reply || '').slice(0, 3000), status: x.status, public: x.public });
+    if (!x || (!x.id && !x.title)) return;
+    const r = issueSave_({ id: x.id || undefined, date: x.date, title: x.title, summary: x.summary, reply: x.reply, status: x.status, prog: x.prog, public: x.public, tags: x.tags, tl: x.tl, source: x.id ? undefined : 'LINE匯入' });
     if (r.status === 'success') { if (x.id) updated++; else added++; }
   });
   return { status: 'success', added: added, updated: updated };
 }
+// 合併：把多則（例如同一事件的多筆提報／LINE 討論）歸到同一張主議題底下
+function issueMerge_(b) {
+  const t = tbl_(S_ISS, ISS_COLS), all = rows_(t), main = all.filter(function (r) { return r['ID'] === b.into; })[0]; if (!main) return err_('找不到主議題');
+  const tl = jsonOf_(main['時間軸'], []), ev = jsonOf_(main['佐證'], []), ph = String(main['照片連結'] || '').split(',').filter(Boolean); let n = 0;
+  (b.ids || []).forEach(function (id) {
+    const c = all.filter(function (r) { return r['ID'] === id && id !== b.into; })[0]; if (!c) return;
+    const txt = [c['標題'], c['摘要']].filter(Boolean).join('：');
+    if (txt) tl.push({ d: ds_(c['日期']), k: '提報', t: txt });
+    if (c['回覆']) tl.push({ d: ds_(c['日期']), k: '說明', t: c['回覆'] });
+    jsonOf_(c['時間軸'], []).forEach(function (x) { tl.push(x); });
+    String(c['照片連結'] || '').split(',').filter(Boolean).concat(jsonOf_(c['佐證'], []).map(function (x) { return x.u; })).forEach(function (u) { if (ph.indexOf(u) < 0 && !ev.some(function (x) { return x.u === u; })) ev.push({ u: u, c: '' }); });
+    set_(t, c._r, { '合併至': b.into, '公開': '否', '更新時間': now_() }); n++;
+  });
+  set_(t, main._r, { '時間軸': JSON.stringify(cleanTl_(tl)), '佐證': JSON.stringify(ev), '更新時間': now_() });
+  return { status: 'success', count: n };
+}
+function issueUnmerge_(b) { const t = tbl_(S_ISS, ISS_COLS), r = recById_(t, b.id); if (!r) return err_('找不到這則議題'); set_(t, r._r, { '合併至': '', '更新時間': now_() }); return { status: 'success' }; }
 function issueDelete_(b) {
   const t = tbl_(S_ISS, ISS_COLS), r = recById_(t, b.id); if (!r) return err_('找不到這則議題');
-  trashPhotos_(r['照片連結']); t.sh.deleteRow(r._r); return { status: 'success' };
+  trashPhotos_(r['照片連結']); trashPhotos_(jsonOf_(r['佐證'], []).map(function (x) { return x.u; }).join(','));
+  t.sh.deleteRow(r._r); return { status: 'success' };
+}
+// 家代提報議題（用個人連結）：一律不公開、待查證，由幹部查證後再決定是否公開
+function reportIssue_(b) {
+  const rep = repByToken_(b.t); if (!rep) return err_('連結無效或已停用，請向幹部確認');
+  const text = String(b.text || '').trim().slice(0, 1500); if (text.length < 5) return err_('請描述具體情況');
+  const t = tbl_(S_ISS, ISS_COLS), today = today_();
+  const n = rows_(t).filter(function (r) { return r['提報人'] === rep['姓名'] && String(r['建立時間']).slice(0, 10) === today; }).length;
+  if (n >= REPORT_PER_DAY) return err_('今天已提報 ' + n + ' 則，請明天再提報，或直接聯絡幹部');
+  const d = ds_(b.date || today); if (d > today) return err_('發生日期不能是未來');
+  const title = String(b.title || '').trim() || text.split('\n')[0].slice(0, 24);
+  const r = issueSave_({ date: d, title: title, summary: text, tags: cleanCats_([b.cat]), photos: (b.photos || []).slice(0, 4), caption: '家代現場照片', public: false, prog: '待查證', source: '家代提報' });
+  set_(t, recById_(t, r.id)._r, { '提報人': rep['姓名'], '班級': rep['班級'] });
+  return { status: 'success' };
 }
 function rsImport_(b) {   // 匯入家代名冊與班表（姓名只存在私有試算表）
   const rt = tbl_(S_ROS, ROS_COLS), cur = rows_(rt), byName = {}, clsOf = {}, merged = {};
@@ -456,7 +524,7 @@ function status_() {
 }
 const OPS = { state: state_, status: status_, menu_test: menuGet_, menu_get: menuGet_, approve: approve_, rec_status: recStatus_, rec_update: recUpdate_, rec_delete: recDelete_, rec_add: recAdd_,
   menu_set: menuSet_, issue_save: issueSave_, issue_delete: issueDelete_, rs_import: rsImport_, rep_set: repSet_, rep_reset_all: repResetAll_, migrate_v2: migrateV2_,
-  rec_bulk: recBulk_, issue_batch: issueBatch_, sch_save: schSave_, rep_add: repAdd_, rep_delete: repDelete_ };
+  rec_bulk: recBulk_, issue_batch: issueBatch_, issue_merge: issueMerge_, issue_unmerge: issueUnmerge_, sch_save: schSave_, rep_add: repAdd_, rep_delete: repDelete_ };
 const READ_ONLY = { state: 1, status: 1 };
 
 function doGet(e) {
@@ -471,6 +539,7 @@ function doPost(e) {
   try {
     const b = JSON.parse(e.postData.contents);
     if (b.type === 'submit') return out_(lock_(function () { return submit_(b); }));
+    if (b.type === 'report') return out_(lock_(function () { return reportIssue_(b); }));
     const bad = checkKey_(b.key); if (bad) return out_(err_(bad));
     const fn = OPS[b.op]; if (!fn) return out_(err_('未知的操作：' + b.op));
     return out_(READ_ONLY[b.op] ? fn(b) : lock_(function () { return fn(b); }));
