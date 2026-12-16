@@ -5,11 +5,11 @@ const rf = { q: "", s: "", n: 60, from: "", to: "" }, mm = { from: "", to: "", m
 
 //PARSE-START
 const SKIP = new Set(["試菜人員", "家長：", "家長:", "家長", "行政代表", "家長代表", "試吃意見", "輪值時間", "人員"]);
-const CL = /(?<!\d)([1-6](?:0\d|1[01]))(?!\d)/;
+const { clsOf, clsHit, isKG } = LC;   // 班級規則（含附幼班名）統一放在 linechat.js
 function toIso(v) { if (typeof v == "number" && v > 40000 && v < 60000) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10);
   const m = String(v == null ? "" : v).match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/); return m ? `${m[1]}-${("0" + m[2]).slice(-2)}-${("0" + m[3]).slice(-2)}` : ""; }
 function parseRS(sheets, rosterAoa) {
-  const roster = []; rosterAoa.forEach(r => { const c = String(r[2] || "").trim(), n = String(r[3] || "").trim(); if (/^[1-6]\d{2}[A-Za-z]?$/.test(c) && n) roster.push({ name: n, cls: c }); });
+  const roster = []; rosterAoa.forEach(r => { const c = String(r[2] || "").trim(), n = String(r[3] || "").trim(); if ((/^[1-6]\d{2}[A-Za-z]?$/.test(c) || isKG(c)) && n) roster.push({ name: n, cls: c }); });
   const names = new Set(roster.map(x => x.name)), schedule = [], seen = new Set(), miss = new Set();
   sheets.forEach(sh => { let cur = ""; sh.forEach(r => { const d = toIso(r[0]); if (d) cur = d; if (!cur) return;
     for (let i = 2; i < r.length; i++) { const n = String(r[i] == null ? "" : r[i]).trim(); if (!n || SKIP.has(n) || /[：:]$/.test(n)) continue;
@@ -24,7 +24,7 @@ function parseDone(text, roster, schedule, today) {
   text.split("\n").forEach(line => { line = line.trim(); if (!line) return; const d = dateIn(line); if (!d) { out.push({ d: "", name: "", c: "", raw: line }); return; }
     let rest = line; const found = []; names.forEach(n => { if (rest.includes(n)) { found.push(n); rest = rest.split(n).join(" "); } });
     if (found.length) found.forEach(n => out.push({ d, name: n, c: "", raw: line }));
-    else { const cm = line.match(CL), m = cm ? schedule.filter(s => s.d == d && String(s.c).split("/").some(k => k.startsWith(cm[1]))) : []; if (m.length) m.forEach(x => out.push({ d, name: x.n, c: "", raw: line })); else out.push({ d, name: "", c: cm ? cm[1] : "", raw: line }); } });
+    else { const ck = clsOf(line), m = ck ? schedule.filter(s => s.d == d && clsHit(s.c, ck)) : []; if (m.length) m.forEach(x => out.push({ d, name: x.n, c: "", raw: line })); else out.push({ d, name: "", c: ck, raw: line }); } });
   return out; }
 //PARSE-END
 
@@ -591,7 +591,7 @@ function bindSch() {
     const r = await api("rs_import", { roster: res.roster, schedule: res.schedule, schMode: mode }); se.pend = {}; await reload(); return r; }, r => r ? `✅ 新增 ${r.added} 位、更新 ${r.updated} 位，班表共 ${r.schedule} 筆` : "", $("xgo")); }
 // 文字 → [{d,names}]：日期＋姓名，或日期＋班級（依名冊找人）
 function schFromText(txt) { const rows = parseDone(txt, S.roster, [], S.today), out = {}, bad = [];
-  rows.forEach(x => { let n = x.name; if (!n && x.c) { const m = reps().filter(r => String(r["班級"]).split("/").some(k => k.startsWith(x.c))); if (m.length == 1) n = m[0]["姓名"]; }
+  rows.forEach(x => { let n = x.name; if (!n && x.c) { const m = reps().filter(r => clsHit(r["班級"], x.c)); if (m.length == 1) n = m[0]["姓名"]; }
     if (x.d && n) (out[x.d] = out[x.d] || []).push(n); else bad.push(x.raw); });
   return { out, bad }; }
 async function schAct(t) { const a = t.dataset.act, sel = se.sel;

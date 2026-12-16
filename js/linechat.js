@@ -49,14 +49,21 @@ LC.hasTime = msgs => msgs.some(m => m.t);
 LC.dates = msgs => [...new Set(msgs.map(m => m.d).filter(Boolean))].sort();
 
 // ---------- 2. 試菜紀錄 ----------
-const CL = /(?<!\d)([1-6](?:0\d|1[01]))(?!\d)/;
+// 班級：國小 101～611，或附幼班名（「猴子班」「附幼蜜蜂班」都認得）。附幼有新班名就加進 KG
+const KG = ["蜜蜂", "天鵝", "獅子", "猴子", "綿羊"];
+const CL = new RegExp(`(?<!\\d)([1-6](?:0\\d|1[01]))(?!\\d)|(${KG.join("|")})班`);
+const clsOf = s => { const m = String(s || "").match(CL); return m ? (m[1] || m[2]) : ""; };
+// 名冊／班表的班級（「206/412」「猴子班」「附幼猴子班」）是否符合 key（"206" 或 "猴子"）
+const clsHit = (cls, key) => !!key && String(cls || "").split("/").some(k => (k = k.trim(), /^\d/.test(key) ? k.startsWith(key) : k.includes(key)));
+const isKG = c => KG.some(k => String(c || "").includes(k));
+Object.assign(LC, { KG, CL, clsOf, clsHit, isKG });
 const clean = l => l.replace(/^[\s*•·\-–—＊]+/, "").trim();
 const isHead = l => /試[菜吃]/.test(l) && (CL.test(l) || /\d{1,2}[\/／]\d{1,2}/.test(l)) && l.length < 40;
 // 一則訊息裡可能有好幾位家代（依「試菜＋班級」標題切開）
 LC.blocks = text => { const bs = []; let cur = null;
   for (const raw of String(text).split("\n")) { const l = raw.trim(); if (!l) continue;
     if (isHead(l)) { cur = { h: l, l: [] }; bs.push(cur); } else { if (!cur) { cur = { h: "", l: [] }; bs.push(cur); } cur.l.push(clean(l)); } }
-  return bs.filter(b => b.l.length).map(b => ({ c: (b.h.match(CL) || [])[1] || "", h: b.h, l: b.l })); };
+  return bs.filter(b => b.l.length).map(b => ({ c: clsOf(b.h), h: b.h, l: b.l })); };
 const DISHY = /[：:]/;
 LC.isTrial = text => { const ls = String(text).split("\n").map(s => s.trim()).filter(Boolean);
   if (/試[菜吃]/.test(text) && ls.length >= 2) return true;
@@ -70,13 +77,13 @@ LC.trials = (msgs, opts) => { const o = opts || {}, roster = o.roster || [], sch
   const list = timed ? msgs.filter(m => m.text && LC.isTrial(m.text)) : [{ d: o.fallbackDate, t: "", who: "", text: msgs.map(m => m.text).join("\n"), i: 0 }];
   list.forEach(m => { const d = m.d || o.fallbackDate || "";
     LC.blocks(m.text).forEach(b => { let name = "", how = "";
-      if (b.c) { const s = sched.filter(x => x.d == d && String(x.c).split("/").some(k => k.startsWith(b.c))); if (s.length == 1) { name = s[0].n; how = "班級"; } }
+      if (b.c) { const s = sched.filter(x => x.d == d && clsHit(x.c, b.c)); if (s.length == 1) { name = s[0].n; how = "班級"; } }
       if (!name && b.h) { const n = names.find(n => b.h.includes(n)); if (n) { name = n; how = "標題姓名"; } }
       if (!name && m.who) { const n = exact(m.who) || byWho(m.who); if (n) { name = n; how = "LINE 名稱"; } }
       items.push({ d, c: b.c, name, how, who: m.who, t: m.t, mi: m.i, text: b.l.join("\n") }); }); });
   // 還沒對應到的 → 用當天排班中「還沒被用掉」的家代當預設
   const used = new Set(items.filter(x => x.name).map(x => x.d + "|" + x.name));
-  items.forEach(x => { if (x.name || !x.d) return; const s = sched.filter(y => y.d == x.d && !used.has(x.d + "|" + y.n) && (!x.c || String(y.c).split("/").some(k => k.startsWith(x.c))));
+  items.forEach(x => { if (x.name || !x.d) return; const s = sched.filter(y => y.d == x.d && !used.has(x.d + "|" + y.n) && (!x.c || clsHit(y.c, x.c)));
     if (s.length) { x.name = s[0].n; x.how = "當天排班（預設）"; used.add(x.d + "|" + x.name); } });
   // 每筆附近的照片訊息（同一人、同一天）→ 提示 LINE 上有幾張照片、時間點
   items.forEach(x => { x.pics = msgs.filter(m => m.photo && m.d == x.d && (m.who && m.who == x.who || !x.who)).map(m => ({ t: m.t, n: m.photo })); });
