@@ -65,7 +65,7 @@ ${o.pics && o.pics.length ? `<label><input type="checkbox" id="up" ${o.usePics =
 }
 // ---- 提報議題／反映事項（任何一天都可以提報，送出後由幹部查證、彙整轉達）----
 const PROG = { "待查證": "🔎 幹部查證中", "已轉達": "📨 已轉達校方／廠商", "已回覆": "💬 已取得回覆", "持續追蹤": "⏳ 持續追蹤", "結案": "🏁 已結案" };
-let rpics = [];
+let rpics = [], justSent = false;
 const reportHtml = () => `<details class="f rp"><summary><h2 style="display:inline-flex;margin:4px 0">📣 提報議題／反映事項</h2></summary>
 <p class="mini">午餐有食安、份量、溫度、過敏或流程上的問題，可以在這裡提報（不限輪值日）。<b>非緊急事項</b>由幹部查證、彙整後統一轉達學校／營養師，並在「議題追蹤」頁更新進度，<b>不會即時回覆</b>。若有孩子身體不適等<b>緊急狀況</b>，請直接聯繫導師或學校健康中心。</p>
 <label>事件發生日期</label><input type="date" id="rd" value="${info.today}" max="${info.today}">
@@ -75,13 +75,17 @@ const reportHtml = () => `<details class="f rp"><summary><h2 style="display:inli
 <label>📷 現場照片（選填，最多 4 張；只拍餐點，避免拍到人臉與名牌）</label><input type="file" id="rp" accept="image/*" multiple><div class="th" id="rth"></div>
 <button id="rgo">送出提報</button><div class="msg" id="rm"></div>
 <p class="mini">送出後只有幹部看得到。幹部確認後，可能把描述與照片整理到前台「議題追蹤」頁公開（不會出現您的姓名與班級），所以照片請只拍餐點。</p></details>
-${info.myIssues && info.myIssues.length ? `<section class="f"><h2>我提報的議題</h2><ul class="hi">${info.myIssues.map(x => `<li>${md(x.d)}　<b>${E(x.title)}</b><br><span class="mini">${x.merged ? `已併入「${E(x.mergedTitle)}」・` : ""}${PROG[x.prog] || E(x.prog)}${x.pub ? '・<a href="issues.html">已公開於議題頁</a>' : ""}</span></li>`).join("")}</ul></section>` : ""}`;
+${info.myIssues && info.myIssues.length ? `<section class="f"><h2>我提報的議題 <small class="mu">（點開看內容與進度）</small></h2>${info.myIssues.map((x, i) => `<details class="hd"${i == 0 && justSent ? " open" : ""}><summary>${md(x.d)}　<b>${E(x.title || "（未填標題）")}</b><br><span class="mini">${PROG[x.prog] || E(x.prog)}${x.merged ? "・已和其他提報合併處理" : ""}${x.pub ? "・🌐 已公開" : ""}</span></summary>
+<p class="mini">${x.at ? `送出時間：${E(x.at)}・` : ""}事件日期：${md(x.d)}${x.cat ? `・分類：${E(x.cat)}` : ""}</p>
+<div class="ht">${E(x.text || "").replace(/\n/g, "<br>")}</div>${x.ph && x.ph.length ? H.gal(x.ph, "real") : ""}
+<p class="mini">${{ "待查證": "幹部正在查證，確認後會轉達學校／營養師。", "已轉達": "已轉達學校／營養師，等待回覆。", "已回覆": "已取得學校／營養師回覆。", "持續追蹤": "幹部持續追蹤中。", "結案": "已結案。" }[x.prog] || ""}${x.merged ? `　和其他家長的反映合併為「${E(x.mergedTitle)}」一起處理。` : ""}</p>
+${x.reply ? `<p class="mini">💬 最新回覆：${E(x.reply)}</p>` : ""}${x.pub && x.id ? `<p class="mini"><a href="issues.html#i-${encodeURIComponent(x.id)}">👉 到議題追蹤頁查看公開內容${x.pubTitle && x.pubTitle != x.title ? `（${E(x.pubTitle)}）` : ""}</a></p>` : ""}</details>`).join("")}</section>` : ""}`;
 function bindReport() { if (!$("rgo")) return;
   $("rp").onchange = async e => { rpics = []; const fs = [...e.target.files].slice(0, 4); for (const f of fs) { const p = await H.shrink(f); if (p) rpics.push(p); } $("rth").innerHTML = rpics.map(p => `<img src="${p.u}" alt="">`).join(""); if (e.target.files.length > 4) $("rm").textContent = "最多 4 張，只會上傳前 4 張"; };
   $("rgo").onclick = async () => { const m = $("rm"), b = $("rgo"), t = $("rt").value.trim(); if (t.length < 5) { m.className = "msg er"; m.textContent = "請描述具體情況"; return; }
     b.disabled = true; m.className = "msg"; m.textContent = "送出中…";
     try { const r = await post({ type: "report", t: tok, date: $("rd").value, cat: $("rc").value, title: $("rti").value.trim(), text: t, photos: rpics.map(p => p.b64) }); if (r.status !== "success") throw new Error(r.message);
-      rpics = []; await load(); $("app").insertAdjacentHTML("afterbegin", '<div class="msg ok">✅ 已收到您的提報，幹部查證後會統一轉達並更新進度，謝謝您！</div>'); scrollTo(0, 0);
+      rpics = []; justSent = true; await load(); justSent = false; $("app").insertAdjacentHTML("afterbegin", '<div class="msg ok">✅ 已收到您的提報，幹部查證後會統一轉達並更新進度，謝謝您！可在下方「我提報的議題」查看送出的內容。</div>'); scrollTo(0, 0);
     } catch (e) { m.className = "msg er"; m.textContent = "⚠️ " + (e.message === "Failed to fetch" ? "無法確認是否成功，請稍後重新整理確認，避免重複送出" : e.message); b.disabled = false; } }; }
 load();
 })();

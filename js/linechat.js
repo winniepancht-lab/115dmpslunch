@@ -96,8 +96,15 @@ const COMMON = new Set("今天孩子小朋友家長大家覺得有點比較非�
 LC.sim = (a, b) => { const A = a instanceof Set ? a : grams(a), B = b instanceof Set ? b : grams(b); if (!A.size || !B.size) return 0; let n = 0; A.forEach(x => { if (B.has(x)) n++; }); return n / Math.min(A.size, B.size) * .6 + n / (A.size + B.size - n) * .4; };
 const AGREE = /^(?:對|是的|沒錯|同意|贊成|附議|\+1|我也|我家也|我們家也|真的|確實|同感|嗯)/;
 const days = (a, b) => Math.abs((new Date(a + "T12:00:00Z") - new Date(b + "T12:00:00Z")) / 864e5);
-LC.strip = (text, names) => { let t = String(text);
-  [...(names || [])].filter(n => n && n.length >= 2).sort((a, b) => b.length - a.length).forEach(n => { t = t.split(n).join("○○"); });
+// 要遮蔽的名字：完整姓名、LINE 名稱裡的中文片段，以及三個字以上姓名的「名」（例如 林瓊瑩 → 瓊瑩）
+const nameParts = names => { const o = new Set();
+  [...(names || [])].forEach(n => { n = String(n || "").trim(); if (n.length >= 2) o.add(n);
+    (n.match(/[\u4e00-\u9fff]{2,4}/g) || []).forEach(w => { if (w.length >= 2) o.add(w); if (w.length >= 3) o.add(w.slice(-2)); });
+    (n.match(/[A-Za-z]{3,}/g) || []).forEach(w => o.add(w)); });
+  return [...o].filter(w => !/^(?:家長|老師|營養|學校|媽媽|爸爸|代表|家代|班級|年級|午餐|試菜|委員|會長|幹部)$/.test(w)).sort((a, b) => b.length - a.length); };
+LC.strip = (text, names) => { let t = String(text).replace(/\((?:[a-zA-Z][a-zA-Z ]{1,24}|emoji|sticker)\)/g, "");   // LINE 表情代碼，如 (smile)
+  nameParts(names).forEach(n => { t = t.split(n).join("○○"); });
+  t = t.replace(/(^|\n)\s*[\u4e00-\u9fff]{2,3}(?=\s*(?:早安|午安|晚安|你好|妳好|您好|好[，,！!～~ ]))/g, "$1○○");   // 「瓊瑩早安」這種問候前的稱呼
   return t.replace(/@\S+/g, "").replace(/09\d{2}[-\s]?\d{3}[-\s]?\d{3}/g, "（電話已移除）").replace(/[ \t]+\n/g, "\n").trim(); };
 LC.isReply = t => REPLY_KW.test(t);
 // ---- 摘要濃縮：去掉口語、情緒、客套與人名，留下具體事實（一段話）----
@@ -106,12 +113,12 @@ const ROLE = "營養師|老師|主任|組長|校長|護理師|阿姨|廚師|老�
 const ROLE_RE = new RegExp(`([A-Za-z]{2,12}|[${SURN}][\u4e00-\u9fff]{0,2}?)\s*(${ROLE})`, "g");
 const KEEP_PRE = /(?:學務|教務|總務|輔導|班導|導|級任|科任|午餐|衛生|護理|健康中心|學校|校方|廠商|團膳|的|位|個|家|和|跟|與|給|向|請|問|各|全|新|代|班|校|副|代理)$/;
 const roleOf = r => /媽|爸|阿嬤|阿公|家長/.test(r) ? "家長" : r;
-LC.unname = (text, names) => { let t = LC.strip(String(text).replace(/(?:感謝|謝謝|多謝)[^，,。！!\n]{0,12}?(?:反映|提醒|告知|分享|提供|回報)[，,。！!～~]*/g, ""), names).replace(/○○\s*(媽媽|媽咪|媽|爸爸|爸比|爸|家長)/g, "家長").replace(/○○\s*/g, "");
+LC.unname = (text, names) => { let t = LC.strip(String(text).replace(/(?:感謝|謝謝|多謝)[^，,。！!\n]{0,12}?(?:反映|提醒|告知|分享|提供|回報)[，,。！!～~]*/g, ""), names).replace(/○○\s*(媽媽|媽咪|媽|爸爸|爸比|爸|家長)/g, "家長").replace(/(家代|家長|代表)\s*○○|○○\s*(?=家代|代表)/g, "$1").replace(/○○\s*/g, "");
   return t.replace(ROLE_RE, (all, pre, r) => KEEP_PRE.test(pre) || /^(?:張貼|高溫|高麗|方便|金額|白飯|白菜|黃瓜|陳皮|林口|石斑|江浙|余|向來|任何|周邊|周三|周一|周二|周四|周五|方式|方案|程序|段考|史上)/.test(pre + r) ? all : roleOf(r)); };
 const ORAL = /哈{2,}|呵{2,}|XD+|QQ|囧|ㄏ+|嗚+|哭哭|笑死|[～~]+|(?:喔|哦|啦|耶|欸|唷|呦|嘛|齁|吼|捏|咧|吧|呀|ㄟ|ㄛ)(?=[，。！？!?,\s]|$)|^(?:那個|就是|其實|然後|話說|老實說|說真的|坦白說|不好意思|抱歉|打擾了?|想說|我覺得|個人覺得|感覺)[，,]?/g;
-const POLITE = /^(?:各位(?:家長|夥伴|代表)?|大家|家長們)?(?:好|午安|早安|晚安)?[，,！!]?$|^(?:謝謝|感謝|辛苦了|收到|好的|了解|麻煩了?|拜託|先這樣)[^。]{0,12}$|^感謝[^。]{0,10}(?:反映|提供|分享|關心|告知)/;
+const POLITE = /^(?:各位(?:家長|夥伴|代表)?|大家|家長們|家代們?)?(?:好|午安|早安|晚安|你好|妳好|您好)?[，,！!]?$|^(?:早安|午安|晚安|你好|妳好|您好|大家好)[^。]{0,6}$|^(?:謝謝|感謝|辛苦了|收到|好的|了解|麻煩了?|拜託|先這樣)[^。]{0,12}$|^感謝[^。]{0,10}(?:反映|提供|分享|關心|告知)/;
 const KID = /我家(?:的)?(?:小孩|孩子|寶貝|女兒|兒子|小朋友)|我們家(?:的)?(?:小孩|孩子|小朋友)|孩子們|小朋友們?|小孩子?/g;
-const LEAD = /^(?:各位(?:家長|夥伴|代表)?(?:好|午安)?|大家好|您好|你好|跟大家(?:說|報告)一下|想(?:要)?(?:跟大家)?(?:反映|請問|詢問|分享)(?:一下)?|請問(?:一下)?|反映(?:一下)?|另外|補充(?:一下)?|再來|還有)[，,：:\s]*/;
+const LEAD = /^(?:(?:各位)?(?:家長|夥伴|代表|家代)?們?(?:好|早安|午安|晚安)|大家好|您好|你好|跟大家(?:說|報告)一下|想(?:要)?(?:跟大家)?(?:反映|請問|詢問|分享)(?:一下)?|請問(?:一下)?|反映(?:一下)?|另外|補充(?:一下)?|再來|還有)[，,：:\s]*/;
 LC.brief = (texts, names, max) => { const out = [];
   [].concat(texts).forEach(tx => LC.unname(tx, names).split(/[\n。！？!?；;]+/).forEach(x => {
     let t = x.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, "").replace(ORAL, "").replace(LEAD, "").replace(LEAD, "").replace(AGREE, "").replace(KID, "學生").replace(/今天|今日/g, "當日").replace(/昨天/g, "前一日").replace(/我們班(?:上)?也(?:是|有|一樣)/g, "其他班級也有相同情形").replace(/(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "，").replace(/真的|超級?|好像|有點|蠻|滿|整個|根本|居然|竟然|完全/g, m => m == "完全" ? m : "").replace(/\s+/g, " ").replace(/^[，,、\s]+|[，,、\s]+$/g, "").trim();

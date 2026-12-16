@@ -40,7 +40,7 @@ const weekdays = (from, to) => { const o = []; for (let d = from; d && to && d <
 let tt; const toast = (t, er) => { const e = $("toast"); e.textContent = t; e.className = er ? "er" : ""; e.style.display = "block"; clearTimeout(tt); tt = setTimeout(() => e.style.display = "none", 3800); };
 const run = async (fn, ok, btn) => { if (btn) btn.disabled = true; try { const r = await fn(); if (ok) toast(typeof ok == "function" ? ok(r) : ok); return r === undefined ? true : r; }
   catch (e) { toast("⚠️ " + (e.message == "Failed to fetch" ? "連線失敗，請先確認是否已送出，避免重複" : e.message), 1); return null; } finally { if (btn) btn.disabled = false; } };
-const FRONT = "3.7", verWarn = () => S.version == FRONT ? "" : `<div class="warn">⚠️ 後端 Apps Script 是 ${E(S.version)} 版，網頁是 ${FRONT} 版，部分功能會異常。請貼上最新的 Google_Apps_Script.js 並部署為「新版本」。</div>`;
+const FRONT = "3.8", verWarn = () => S.version == FRONT ? "" : `<div class="warn">⚠️ 後端 Apps Script 是 ${E(S.version)} 版，網頁是 ${FRONT} 版，部分功能會異常。請貼上最新的 Google_Apps_Script.js 並部署為「新版本」。</div>`;
 const reload = async () => { S = await api("state"); if (!S.records) throw new Error("Apps Script 還不是 v3 版：請貼上新的 Google_Apps_Script.js 並部署為「新版本」"); render(); };
 const gradeOf = c => (String(c || "").match(/[1-6]/) || [""])[0], GN = { 1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六" };
 const ck = c => { const m = String(c || "").split("/")[0].match(/(\d)(\d{2})([A-Za-z]?)/); return m ? [+m[1], +m[2], m[3]] : [9, 99, ""]; };
@@ -62,6 +62,7 @@ const stOf = (n, d) => { const r = recFor(n, d);
 const subBy = (n, d) => { const r = recFor(n, d); return r && r["代班"] == n ? r["姓名"] : ""; };
 const cx = (n, d, extra) => `<span class="cx ${stOf(n, d)}" ${n ? `data-go="${E(n)}"` : ""}>${EMO[stOf(n, d)]} ${E(n)}${subBy(n, d) ? `<small>（${E(subBy(n, d))} 代班）</small>` : ""}${extra || ""}</span>`;
 const pend = () => S.records.filter(r => r["狀態"] == "待審");
+const pendIss = () => S.issues.filter(i => i["來源"] == "家代提報" && !i["合併至"] && progOf(i) == "待查證").sort((a, b) => String(a["建立時間"]) < String(b["建立時間"]) ? 1 : -1);
 const reps = () => S.roster.filter(r => r["啟用"] != "否");
 // 家代下拉選單：有給日期時，當天輪值的家代排最前面（並標示填寫狀態）
 const repOpts = (sel, d) => { const all = [...reps()].sort((a, b) => cmpCls(a["班級"], b["班級"])), on = new Set(d ? S.schedule.filter(x => x.d == d).map(x => x.n) : []);
@@ -81,11 +82,19 @@ async function login() { KEY = $("key").value.trim(); $("lm").textContent = "登
 $("lg").onclick = login; $("key").onkeydown = e => { if (e.key == "Enter") login(); };
 if (KEY) { $("key").value = KEY; login(); }
 $("rl").onclick = () => run(reload, "已更新為最新資料", $("rl"));
-const TABS = [["pend", "⏳ 待審核"], ["add", "✏️ 補登"], ["iss", "💬 議題"], ["rec", "🔍 紀錄"], ["sch", "🗓️ 班表"], ["stat", "📊 統計"], ["day", "📅 輪值對照"], ["set", "⚙️ 家代與設定"]];
+const TABS = [["pend", "📥 待審核"], ["add", "✍️ 試菜補登"], ["iss", "💬 議題管理"], ["rec", "🔍 試菜紀錄"], ["sch", "🗓️ 排班與名冊"], ["day", "📅 每日輪值"], ["stat", "📊 試菜統計"], ["set", "⚙️ QR 與設定"]];
+const TAB_HINT = { pend: "家代送來、還沒確認的東西都在這裡：試菜紀錄（核可後上線）與議題提報（確認後移到「議題管理」）。",
+  add: "幹部代為登錄試菜：單筆補登、貼 LINE 對話批次補登、只補照片；也可以標記「代班」。",
+  iss: "已確認的議題：時間軸、校方回覆、佐證照片、公開與否、合併；也可以貼 LINE 對話整理成候選議題。",
+  rec: "查詢所有試菜紀錄，修改文字與照片、上下架、刪除，或改「代班」。",
+  sch: "月曆排班（新增、移除、改日期、調換、代班）、Excel 匯入、家代名冊維護。",
+  day: "逐日看每位輪值家代有沒有填、狀態如何，點姓名看他的紀錄。",
+  stat: "各家代與各年級的試菜次數、覆蓋率、達成率、缺填，可匯出 CSV。",
+  set: "家代個人填寫連結與 QR Code、教育部平台菜單同步、備份匯出、系統狀態。" };
 const PANES = () => ({ pend: pPend, add: pAdd, iss: pIss, rec: pRec, sch: pSch, stat: pStat, day: pDay, set: pSet });
 function render() {
-  if (!PANES()[tab]) tab = "pend"; const y = scrollY; $("tabs").innerHTML = TABS.map(([k, v]) => `<button class="${k == tab ? "on" : ""}" data-t="${k}">${v}${k == "pend" && pend().length ? `<span class="badge2">${pend().length}</span>` : ""}${k == "sch" && Object.keys(se.pend).length ? '<span class="badge2">未存</span>' : ""}</button>`).join("");
-  $("pane").innerHTML = verWarn() + PANES()[tab](); ({ add: bindAdd, iss: bindIss, sch: bindSch, set: bindSet }[tab] || (() => {}))(); scrollTo(0, y);
+  if (!PANES()[tab]) tab = "pend"; const y = scrollY; $("tabs").innerHTML = TABS.map(([k, v]) => `<button class="${k == tab ? "on" : ""}" data-t="${k}">${v}${k == "pend" && pend().length + pendIss().length ? `<span class="badge2">${pend().length + pendIss().length}</span>` : ""}${k == "sch" && Object.keys(se.pend).length ? '<span class="badge2">未存</span>' : ""}</button>`).join("");
+  $("pane").innerHTML = verWarn() + `<p class="mini tabhint">${TAB_HINT[tab] || ""}</p>` + PANES()[tab](); ({ add: bindAdd, iss: bindIss, sch: bindSch, set: bindSet }[tab] || (() => {}))(); scrollTo(0, y);
 }
 const go = t => { tab = t; try { localStorage.setItem("dmpa_tab", t); } catch (e) {} render(); scrollTo(0, 0); };
 $("tabs").onclick = e => { const b = e.target.closest("button"); if (b) go(b.dataset.t); };
@@ -117,9 +126,27 @@ async function recAct(b) {
 function pPend() {
   const p = pend().sort((a, b) => a["日期"] < b["日期"] ? 1 : -1), today = S.schedule.filter(x => x.d == S.today), wk = H.monday(S.today);
   const missWk = stats().reduce((a, x) => a + x.sdAll.filter(d => d >= wk && d < S.today && !recFor(x.n, d)).length, 0), trk = S.issues.filter(i => i["狀態"] == "追蹤中").length;
-  return `<div class="st"><div><b>${p.length}</b>⏳ 待審核</div><div><b>${today.filter(x => stOf(x.n, S.today) != "today").length}/${today.length}</b>📅 今日已填</div><div><b>${missWk}</b>❌ 本週缺填</div><div><b>${trk}</b>💬 追蹤中議題</div></div>
+  const pi = pendIss();
+  return `<div class="st"><div><b>${p.length}</b>📝 待審試菜</div><div><b>${pi.length}</b>📣 待確認提報</div><div><b>${today.filter(x => stOf(x.n, S.today) != "today").length}/${today.length}</b>📅 今日已填</div><div><b>${missWk}</b>❌ 本週缺填</div><div><b>${trk}</b>💬 追蹤中議題</div></div>
 ${today.length ? `<section class="f"><h2>今日輪值（${md(S.today)}）</h2><div class="cxs">${today.map(x => cx(x.n, S.today, ` <span class="mini">${E(x.c)}</span>`)).join("")}</div><button class="g" data-act="todayqr">📱 今日試菜代表 QR Code</button><button class="g" data-act="remind">📋 複製未填提醒（近 3 個輪值日）</button></section>` : `<section class="f"><h2>今日輪值</h2><p class="mini">今天沒有排班。</p><button class="g" data-act="remind">📋 複製未填提醒（近 3 個輪值日）</button></section>`}
-<section class="f"><h2>待審核（${p.length}）</h2>${p.length ? `<button data-act="all">✅ 全部核可上線（${p.length}）</button><span class="mini">逐筆檢查文字與照片後，也可一次上線</span>` : '<div class="empty">🎉 沒有待審核的紀錄</div>'}</section><div class="rvs">${p.map(recCard).join("")}</div>`; }
+${pi.length ? `<section class="f"><h2>📣 家代提報的議題（${pi.length}）</h2><p class="mini">確認內容沒有姓名、班級等個資後處理；處理完會移到「💬 議題管理」。提報人只有幹部看得到。</p></section><div class="rvs">${pi.map(piCard).join("")}</div>` : ""}
+<section class="f"><h2>📝 待審試菜紀錄（${p.length}）</h2>${p.length ? `<button data-act="all">✅ 全部核可上線（${p.length}）</button><span class="mini">逐筆檢查文字與照片後，也可一次上線</span>` : '<div class="empty">🎉 沒有待審核的紀錄</div>'}</section><div class="rvs">${p.map(recCard).join("")}</div>`; }
+
+function piCard(i) { const o = jso(i["原始提報"], null), ev = jso(i["佐證"], []), mains = S.issues.filter(x => !x["合併至"] && x.ID != i.ID && progOf(x) != "待查證").sort((a, b) => a["日期"] < b["日期"] ? 1 : -1);
+  return `<div class="card2 pi" data-pi="${i.ID}"><div class="dh" style="flex-wrap:wrap">${progChip("待查證")}${tagChips(tagsOf(i))}<span class="mu">事件 ${md(i["日期"])}${i["建立時間"] ? `・送出 ${E(String(i["建立時間"]).slice(5, 16))}` : ""}</span></div>
+<b>${E(i["標題"])}</b> <span class="mini">（${E(i["班級"])} ${E(i["提報人"])}）</span>
+<div class="ht" style="margin:6px 0">${E(o ? o.text : i["摘要"]).replace(/\n/g, "<br>")}</div>
+${ev.length ? `<div class="pks">${ev.map(x => `<div class="pk"><a href="${E(H.big(x.u))}" target="_blank" rel="noopener"><img src="${E(H.thumb(x.u))}" loading="lazy" referrerpolicy="no-referrer" alt=""></a></div>`).join("")}</div><p class="mini">⚠️ 照片若有人臉、名牌，請按「調整後公開」把那張設為不公開。</p>` : ""}
+<div class="acts"><button data-pa="ok">✅ 核可公開</button><button class="g" data-pa="edit">✏️ 調整後公開</button><button class="g" data-pa="keep">📨 收進議題（先不公開）</button><button class="g r" data-pa="del">刪除</button></div>
+${mains.length ? `<div class="row" style="margin-top:6px"><div><select data-pm><option value="">或併入既有議題…</option>${mains.map(m => `<option value="${m.ID}">${md(m["日期"])} ${E(m["標題"])}</option>`).join("")}</select></div><div style="flex:none"><button class="g" data-pa="merge">🔗 併入</button></div></div>` : ""}</div>`; }
+async function piAct(b) { const card = b.closest("[data-pi]"), id = card.dataset.pi, i = S.issues.find(x => x.ID == id), a = b.dataset.pa;
+  if (a == "edit") { ef = efFrom(i); ef.pub = true; ef.prog = "已轉達"; go("iss"); toast("已預設「公開・已轉達」，調整後按儲存"); return setTimeout(() => $("ef-box") && $("ef-box").scrollIntoView({ behavior: "smooth" }), 50); }
+  if (a == "ok") { const n = jso(i["佐證"], []).length; if (!confirm(`核可「${i["標題"]}」並公開到前台？\n\n請確認標題與描述沒有姓名、班級等個資${n ? `，${n} 張照片沒有人臉、名牌` : ""}。\n進度會改為「已轉達校方／廠商」，之後在「議題管理」更新。`)) return;
+    return run(async () => { await api("issue_save", { id, public: true, prog: "已轉達" }); await reload(); }, "🌐 已核可公開，移到議題管理", b); }
+  if (a == "keep") return run(async () => { await api("issue_save", { id, public: false, prog: "已轉達" }); await reload(); }, "📨 已收進議題管理（未公開）", b);
+  if (a == "merge") { const into = card.querySelector("[data-pm]").value; if (!into) return toast("請先選擇要併入的議題", 1);
+    return run(async () => { await api("issue_merge", { into, ids: [id] }); await reload(); }, "🔗 已併入", b); }
+  if (a == "del") { if (!confirm("刪除這則提報與照片？家代的「我提報的議題」也會看不到。")) return; return run(async () => { await api("issue_delete", { id }); await reload(); }, "已刪除", b); } }
 
 // ---------- 照片分配（LINE 批次補登、已登錄紀錄補照片共用）----------
 // PH[範圍].list[目標] = [照片]；pool = 還沒分到的照片。照片先留在這台裝置，送出時才壓縮上傳
@@ -190,7 +217,7 @@ ${aMenu.pics.length ? `<details class="pv"><summary class="mini">看平台菜色
   // 當天輪值：列出來、可點選；預設選「還沒填」的第一位
   const duty = () => { const d = $("a-d").value, ns = dutyNames(d), sel = $("a-r").value, ex = recOf(sel, d);
     $("a-duty").innerHTML = (ns.length ? `<span class="mini">📅 ${md(d)} 輪值：</span>${ns.map(n => `<button type="button" class="pick cx ${stOf(n, d)} ${n == sel ? "sel" : ""}" data-pick="${E(n)}">${EMO[stOf(n, d)]} ${E((repOf(n) || {})["班級"] || "")} ${E(n)}${subBy(n, d) ? `（${E(subBy(n, d))} 代班）` : ""}</button>`).join("")}` : `<span class="mini">📅 ${d ? md(d) : ""} 沒有排班，可從清單選其他家代</span>`)
-      + (ex ? `<p class="mini er">⚠️ ${E(sel)} 這天已有紀錄（${E(ex["狀態"])}），送出會略過；要補照片或改文字請到「紀錄」或下方「批次補照片」。</p>` : ""); };
+      + (ex ? `<p class="mini er">⚠️ ${E(sel)} 這天已有紀錄（${E(ex["狀態"])}），送出會略過；要補照片或改文字請到「試菜紀錄」或下方「批次補照片」。</p>` : ""); };
   $("a-duty").onclick = e => { const b = e.target.closest("[data-pick]"); if (!b) return; $("a-r").value = b.dataset.pick; $("a-r").dispatchEvent(new Event("change")); };
   $("a-d").onchange = () => { $("a-m").value = ""; $("a-r").innerHTML = repOpts(dutyDefault($("a-d").value), $("a-d").value); $("a-r").dispatchEvent(new Event("change")); fillMenu(); }; fillMenu();
   $("a-m").oninput = tplH;
@@ -293,7 +320,7 @@ const efFrom = r => ({ id: r.ID, date: r["日期"], title: r["標題"], summary:
   tl: jso(r["時間軸"], []), qa: jso(r["問答"], []), ev: [...String(r["照片連結"] || "").split(",").filter(Boolean).map(u => ({ raw: u, u: H.photo(u), c: "", old: 1 })), ...jso(r["佐證"], []).map(x => ({ raw: x.u, u: H.photo(x.u), c: x.c || "", h: !!x.h, f: x.f || "" }))],
   add: [], cap: "", ok: false, src: r["來源"] || "", who: r["提報人"] || "", cls: r["班級"] || "", up: r["更新時間"] || "" });
 const issList = () => { const q = isf.q.trim();
-  return S.issues.filter(i => (isf.merged || !i["合併至"]) && (!isf.p || progOf(i) == isf.p) && (!isf.cat || tagsOf(i).includes(isf.cat)) && (!isf.pub || (isf.pub == "on") == isLive(i)) && (!isf.src || (i["來源"] || "幹部") == isf.src)
+  return S.issues.filter(i => (isf.merged || !i["合併至"]) && (isf.p || !(i["來源"] == "家代提報" && progOf(i) == "待查證")) && (!isf.p || progOf(i) == isf.p) && (!isf.cat || tagsOf(i).includes(isf.cat)) && (!isf.pub || (isf.pub == "on") == isLive(i)) && (!isf.src || (i["來源"] || "幹部") == isf.src)
     && (!q || [i["標題"], i["摘要"], i["回覆"], i["時間軸"], i["問答"], i["提報人"], i["班級"]].join(" ").includes(q))).sort((a, b) => (a["日期"] < b["日期"] ? 1 : a["日期"] > b["日期"] ? -1 : 0)); };
 const pIss = () => { const L = issList(), cnt = p => S.issues.filter(i => !i["合併至"] && progOf(i) == p).length, rep = S.issues.filter(i => !i["合併至"] && progOf(i) == "待查證" && i["來源"] == "家代提報").length;
   const mains = S.issues.filter(i => !i["合併至"]).sort((a, b) => a["日期"] < b["日期"] ? 1 : -1);
@@ -309,7 +336,7 @@ ${fold("iss-line", `📥 LINE 對話議題萃取（候選清單${ib.length ? ` $
 <div><select data-isf="cat"><option value="">全部分類</option>${H.CATS.map(c => `<option ${isf.cat == c ? "selected" : ""}>${c}</option>`).join("")}</select></div>
 <div><select data-isf="pub"><option value="">公開／未公開</option><option value="on" ${isf.pub == "on" ? "selected" : ""}>🌐 前台顯示中</option><option value="off" ${isf.pub == "off" ? "selected" : ""}>🙈 前台沒有顯示</option></select></div>
 <div><select data-isf="src"><option value="">全部來源</option>${["家代提報", "LINE匯入", "幹部"].map(s => `<option ${isf.src == s ? "selected" : ""}>${s}</option>`).join("")}</select></div></div>
-<label style="font-weight:400"><input type="checkbox" data-isf="merged" ${isf.merged ? "checked" : ""}> 也顯示已合併到其他議題的子項</label><p class="mini">顯示 ${L.length} 則。勾選多則可一起合併、公開或改進度。</p>
+${pendIss().length && !isf.p ? `<p class="mini">📥 另有 ${pendIss().length} 則家代提報還沒確認，在「待審核」處理（或上方選「草稿／待查證」查看）。</p>` : ""}<label style="font-weight:400"><input type="checkbox" data-isf="merged" ${isf.merged ? "checked" : ""}> 也顯示已合併到其他議題的子項</label><p class="mini">顯示 ${L.length} 則。勾選多則可一起合併、公開或改進度。</p>
 <div class="bulk"><span>已選 <b>${selIss.size}</b> 則</span><select id="is-into"><option value="">合併到主議題…</option>${mains.map(i => `<option value="${i.ID}">${md(i["日期"])} ${E(i["標題"])}</option>`).join("")}</select><button class="g" data-isb="merge" ${selIss.size ? "" : "disabled"}>🔗 合併</button>
 <button class="g" data-isb="pub" ${selIss.size ? "" : "disabled"}>🌐 公開</button><button class="g" data-isb="hide" ${selIss.size ? "" : "disabled"}>🙈 不公開</button><select id="is-prog"><option value="">改進度…</option>${PROG.map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select><button class="g" data-isb="prog" ${selIss.size ? "" : "disabled"}>套用</button>${selIss.size ? '<button class="g" data-isb="none">清除勾選</button>' : ""}</div></section>
 ${L.map(issCard).join("") || '<div class="empty">沒有符合的議題</div>'}</div>`; };
@@ -584,7 +611,7 @@ async function schAct(t) { const a = t.dataset.act, sel = se.sel;
   if (a == "ssave") { const days = Object.keys(se.pend).sort().map(d => ({ date: d, names: se.pend[d] }));
     return run(async () => { const r = await api("sch_save", { days }); se.pend = {}; await reload(); return r; }, r => `✅ 已儲存 ${r.days} 天的變更，班表共 ${r.schedule} 筆`, t); }
   if (a == "roadd") { const n = $("ro-n").value.trim(), c = $("ro-c").value.trim(); if (!n || !c) return toast("請填姓名與班級", 1);
-    return run(async () => { await api("rep_add", { name: n, cls: c }); await reload(); }, `✅ 已新增 ${n}，可到「家代與設定」複製他的連結`, t); } }
+    return run(async () => { await api("rep_add", { name: n, cls: c }); await reload(); }, `✅ 已新增 ${n}，可到「QR 與設定」複製他的連結`, t); } }
 
 // ---------- 家代與設定 ----------
 const link = r => new URL("rep.html?t=" + r["Token"], location.href).href;
@@ -663,6 +690,7 @@ function bindSet() {
 const pane = $("pane"), cp = s => navigator.clipboard.writeText(s).then(() => toast("已複製"), () => toast("複製失敗，請手動複製", 1)), repOf = n => S.roster.find(x => x["姓名"] == n);
 pane.addEventListener("click", async e => { const t = e.target;
   if (t.closest("[data-a]") && t.closest(".rv")) return recAct(t.closest("[data-a]"));
+  if (t.closest("[data-pa]")) return piAct(t.closest("[data-pa]"));
   const sg = t.closest(".seg button"); if (sg) { const k = sg.parentNode.dataset.seg, v = sg.dataset.v; if (k == "pre") dly.pre = v; if (k == "sf") sts.f = v; if (k == "sper") sts.per = v; if (k == "ssort") sts.sort = v;
     const T = S.today, mon = H.monday(T), m1 = T.slice(0, 8) + "01", eom = d => H.addDays(H.addDays(d.slice(0, 8) + "28", 4).slice(0, 8) + "01", -1);
     if (k == "ld") lk.d = { today: T, tmr: H.addDays(T, 1), clear: "" }[v];

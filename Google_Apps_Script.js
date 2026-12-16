@@ -3,13 +3,13 @@
 // 部署：部署 → 管理部署作業 → 鉛筆圖示 → 版本選「新版本」→ 部署（網址不變）。KEY 沿用原本的指令碼屬性。
 // 試算表「不要」發布到網路，也不要分享給別人；所有資料只由這支程式讀寫。
 
-const VERSION = '3.7';
+const VERSION = '3.8';
 const TZ = 'Asia/Taipei';
 const PHOTO_FOLDER = '東門試菜照片';
 const WINDOW_DAYS = 2;   // 家代可在輪值日當天起、往後 2 天內補填
 const S_REC = '紀錄', S_ISS = '議題', S_SCH = '班表', S_ROS = '家代名冊', S_MENU = '菜單';
 const REC_COLS = ['ID', '日期', '姓名', '班級', '年級', '填報時間', '試菜內容', '照片連結', '狀態', '審核備註', '審核時間', '來源', '菜單圖片', '使用平台照片', '使用平台菜單', '代班'];
-const ISS_COLS = ['ID', '日期', '標題', '摘要', '回覆', '狀態', '照片連結', '公開', '建立時間', '更新時間', '分類', '進度', '時間軸', '問答', '佐證', '置頂', '重大', '合併至', '來源', '提報人', '班級'];
+const ISS_COLS = ['ID', '日期', '標題', '摘要', '回覆', '狀態', '照片連結', '公開', '建立時間', '更新時間', '分類', '進度', '時間軸', '問答', '佐證', '置頂', '重大', '合併至', '來源', '提報人', '班級', '原始提報'];
 // 議題：內部「進度」五段 → 前台只看到三種狀態燈號
 const PROG = ['待查證', '已轉達', '已回覆', '持續追蹤', '結案'];
 const CATS = ['食安與衛生', '菜色與份量', '溫度與供餐時間', '特殊飲食／過敏', '制度與流程', '其他'];
@@ -233,7 +233,9 @@ function repInfo_(tok) {
     myIssues: rows_(tbl_(S_ISS, ISS_COLS)).filter(function (r) { return r['來源'] === '家代提報' && r['提報人'] === rep['姓名']; })
       .sort(function (a, b) { return String(a['建立時間']) < String(b['建立時間']) ? 1 : -1; }).slice(0, 20).map(function (r) {
         const m = r['合併至'] ? rows_(tbl_(S_ISS, ISS_COLS)).filter(function (x) { return x['ID'] === r['合併至']; })[0] : null, src = m || r;
-        return { d: ds_(r['日期']), title: r['標題'], cat: r['分類'], prog: progOf_(src), merged: !!m, mergedTitle: m ? m['標題'] : '', pub: src['公開'] !== '否' && progOf_(src) !== '待查證' };
+        const o = jsonOf_(r['原始提報'], null) || { title: r['標題'], text: r['摘要'], cat: r['分類'] }, pub = src['公開'] !== '否' && progOf_(src) !== '待查證';
+        return { id: pub ? src['ID'] : '', d: ds_(r['日期']), at: String(r['建立時間'] || '').slice(0, 16), title: o.title || r['標題'], text: o.text || '', cat: o.cat || r['分類'], ph: jsonOf_(r['佐證'], []).filter(function (x) { return x.f === '家代'; }).map(function (x) { return x.u; }),
+          prog: progOf_(src), merged: !!m, mergedTitle: m ? m['標題'] : '', pub: pub, pubTitle: pub ? src['標題'] : '', reply: pub ? String(src['回覆'] || '') : '' };
       }),
     history: mine.sort(function (a, b) { return ds_(a['日期']) < ds_(b['日期']) ? 1 : -1; }).slice(0, 40).map(function (r) {
       return { d: ds_(r['日期']), s: r['狀態'], sub: r['代班'] ? mask_(r['代班']) : '', src: r['來源'] || '', note: r['審核備註'], text: r['試菜內容'], ph: String(r['照片連結'] || '').split(',').filter(Boolean) };
@@ -434,7 +436,7 @@ function reportIssue_(b) {
   const d = ds_(b.date || today); if (d > today) return err_('發生日期不能是未來');
   const title = String(b.title || '').trim() || text.split('\n')[0].slice(0, 24);
   const r = issueSave_({ date: d, title: title, summary: text, tags: cleanCats_([b.cat]), photos: (b.photos || []).slice(0, 4), caption: '', photoFrom: '家代', public: false, prog: '待查證', source: '家代提報' });
-  set_(t, recById_(t, r.id)._r, { '提報人': rep['姓名'], '班級': rep['班級'] });
+  set_(t, recById_(t, r.id)._r, { '提報人': rep['姓名'], '班級': rep['班級'], '原始提報': JSON.stringify({ title: String(b.title || '').trim(), text: text, cat: cleanCats_([b.cat]) }) });   // 家代送出的原文（幹部改標題摘要後，家代仍看得到自己送了什麼）
   return { status: 'success' };
 }
 function rsImport_(b) {   // 匯入家代名冊與班表（姓名只存在私有試算表）
