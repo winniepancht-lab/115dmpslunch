@@ -40,7 +40,7 @@ const weekdays = (from, to) => { const o = []; for (let d = from; d && to && d <
 let tt; const toast = (t, er) => { const e = $("toast"); e.textContent = t; e.className = er ? "er" : ""; e.style.display = "block"; clearTimeout(tt); tt = setTimeout(() => e.style.display = "none", 3800); };
 const run = async (fn, ok, btn) => { if (btn) btn.disabled = true; try { const r = await fn(); if (ok) toast(typeof ok == "function" ? ok(r) : ok); return r === undefined ? true : r; }
   catch (e) { toast("⚠️ " + (e.message == "Failed to fetch" ? "連線失敗，請先確認是否已送出，避免重複" : e.message), 1); return null; } finally { if (btn) btn.disabled = false; } };
-const FRONT = "3.8", verWarn = () => S.version == FRONT ? "" : `<div class="warn">⚠️ 後端 Apps Script 是 ${E(S.version)} 版，網頁是 ${FRONT} 版，部分功能會異常。請貼上最新的 Google_Apps_Script.js 並部署為「新版本」。</div>`;
+const FRONT = "3.9", verWarn = () => S.version == FRONT ? "" : `<div class="warn">⚠️ 後端 Apps Script 是 ${E(S.version)} 版，網頁是 ${FRONT} 版，部分功能會異常。請貼上最新的 Google_Apps_Script.js 並部署為「新版本」。</div>`;
 const reload = async () => { S = await api("state"); if (!S.records) throw new Error("Apps Script 還不是 v3 版：請貼上新的 Google_Apps_Script.js 並部署為「新版本」"); render(); };
 const gradeOf = c => (String(c || "").match(/[1-6]/) || [""])[0], GN = { 1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六" };
 const ck = c => { const m = String(c || "").split("/")[0].match(/(\d)(\d{2})([A-Za-z]?)/); return m ? [+m[1], +m[2], m[3]] : [9, 99, ""]; };
@@ -137,7 +137,7 @@ function piCard(i) { const o = jso(i["原始提報"], null), ev = jso(i["佐證"
 <b>${E(i["標題"])}</b> <span class="mini">（${E(i["班級"])} ${E(i["提報人"])}）</span>
 <div class="ht" style="margin:6px 0">${E(o ? o.text : i["摘要"]).replace(/\n/g, "<br>")}</div>
 ${ev.length ? `<div class="pks">${ev.map(x => `<div class="pk"><a href="${E(H.big(x.u))}" target="_blank" rel="noopener"><img src="${E(H.thumb(x.u))}" loading="lazy" referrerpolicy="no-referrer" alt=""></a></div>`).join("")}</div><p class="mini">⚠️ 照片若有人臉、名牌，請按「調整後公開」把那張設為不公開。</p>` : ""}
-<div class="acts"><button data-pa="ok">✅ 核可公開</button><button class="g" data-pa="edit">✏️ 調整後公開</button><button class="g" data-pa="keep">📨 收進議題（先不公開）</button><button class="g r" data-pa="del">刪除</button></div>
+<div class="acts"><button data-pa="ok">✅ 核可公開</button><button class="g" data-pa="edit">✏️ 調整後公開</button><button class="g" data-pa="keep">📨 收進議題（先不公開）</button><button class="g" data-pa="drop">🚫 不處理（結案）</button><button class="g r" data-pa="del">刪除</button></div>
 ${mains.length ? `<div class="row" style="margin-top:6px"><div><select data-pm><option value="">或併入既有議題…</option>${mains.map(m => `<option value="${m.ID}">${md(m["日期"])} ${E(m["標題"])}</option>`).join("")}</select></div><div style="flex:none"><button class="g" data-pa="merge">🔗 併入</button></div></div>` : ""}</div>`; }
 async function piAct(b) { const card = b.closest("[data-pi]"), id = card.dataset.pi, i = S.issues.find(x => x.ID == id), a = b.dataset.pa;
   if (a == "edit") { ef = efFrom(i); ef.pub = true; ef.prog = "已轉達"; go("iss"); toast("已預設「公開・已轉達」，調整後按儲存"); return setTimeout(() => $("ef-box") && $("ef-box").scrollIntoView({ behavior: "smooth" }), 50); }
@@ -146,7 +146,9 @@ async function piAct(b) { const card = b.closest("[data-pi]"), id = card.dataset
   if (a == "keep") return run(async () => { await api("issue_save", { id, public: false, prog: "已轉達" }); await reload(); }, "📨 已收進議題管理（未公開）", b);
   if (a == "merge") { const into = card.querySelector("[data-pm]").value; if (!into) return toast("請先選擇要併入的議題", 1);
     return run(async () => { await api("issue_merge", { into, ids: [id] }); await reload(); }, "🔗 已併入", b); }
-  if (a == "del") { if (!confirm("刪除這則提報與照片？家代的「我提報的議題」也會看不到。")) return; return run(async () => { await api("issue_delete", { id }); await reload(); }, "已刪除", b); } }
+  if (a == "drop") { const note = prompt("這則不轉達、直接結案（不公開）。\n要給提報家代的說明（只有他看得到，可留空）：", "幹部已確認，這次先不另行轉達，謝謝您的反映。"); if (note == null) return;
+    return run(async () => { await api("issue_save", { id, public: false, prog: "結案", note: note.trim() }); await reload(); }, "🚫 已結案（家代會看到處理結果）", b); }
+  if (a == "del") { if (!confirm("刪除這則提報與照片？\n家代的「我提報的議題」會直接看不到這則。\n若想讓家代知道處理結果，請改用「不處理（結案）」。")) return; return run(async () => { await api("issue_delete", { id }); await reload(); }, "已刪除", b); } }
 
 // ---------- 照片分配（LINE 批次補登、已登錄紀錄補照片共用）----------
 // PH[範圍].list[目標] = [照片]；pool = 還沒分到的照片。照片先留在這台裝置，送出時才壓縮上傳
@@ -318,7 +320,7 @@ const ibo = { trial: true, day: false };
 const EF_NEW = () => ({ id: "", date: S.today, title: "", summary: "", reply: "", prog: "已轉達", pub: false, tags: [], pin: false, major: false, tl: [], qa: [], ev: [], add: [], cap: "", ok: false });
 const efFrom = r => ({ id: r.ID, date: r["日期"], title: r["標題"], summary: r["摘要"], reply: r["回覆"], prog: progOf(r), pub: r["公開"] != "否", tags: tagsOf(r), pin: r["置頂"] == "是", major: r["重大"] == "是",
   tl: jso(r["時間軸"], []), qa: jso(r["問答"], []), ev: [...String(r["照片連結"] || "").split(",").filter(Boolean).map(u => ({ raw: u, u: H.photo(u), c: "", old: 1 })), ...jso(r["佐證"], []).map(x => ({ raw: x.u, u: H.photo(x.u), c: x.c || "", h: !!x.h, f: x.f || "" }))],
-  add: [], cap: "", ok: false, src: r["來源"] || "", who: r["提報人"] || "", cls: r["班級"] || "", up: r["更新時間"] || "" });
+  add: [], cap: "", ok: false, note: r["處理說明"] || "", src: r["來源"] || "", who: r["提報人"] || "", cls: r["班級"] || "", up: r["更新時間"] || "" });
 const issList = () => { const q = isf.q.trim();
   return S.issues.filter(i => (isf.merged || !i["合併至"]) && (isf.p || !(i["來源"] == "家代提報" && progOf(i) == "待查證")) && (!isf.p || progOf(i) == isf.p) && (!isf.cat || tagsOf(i).includes(isf.cat)) && (!isf.pub || (isf.pub == "on") == isLive(i)) && (!isf.src || (i["來源"] || "幹部") == isf.src)
     && (!q || [i["標題"], i["摘要"], i["回覆"], i["時間軸"], i["問答"], i["提報人"], i["班級"]].join(" ").includes(q))).sort((a, b) => (a["日期"] < b["日期"] ? 1 : a["日期"] > b["日期"] ? -1 : 0)); };
@@ -354,6 +356,7 @@ function efHtml() { const e = ef, ks = e.id ? kidsOf(e.id) : [];
 <label>議題分類</label><div class="chks">${H.CATS.map(c => `<label><input type="checkbox" data-eft="${c}" ${e.tags.includes(c) ? "checked" : ""}> ${H.CAT_ICON[c]} ${c}</label>`).join("")}</div>
 <label>核心問題摘要 <span class="mini">（前台卡片顯示；中性描述事實，不寫姓名、班級）</span></label><textarea data-ef="summary">${E(e.summary)}</textarea>
 <label>最新回覆摘要 <span class="mini">（營養師／學校；沒有回覆就留空）</span></label><textarea data-ef="reply">${E(e.reply)}</textarea>
+${e.src == "家代提報" || ks.length ? `<label>給提報家代的說明 <span class="mini">（只有提報的家代在自己的頁面看得到，不公開）</span></label><input data-ef="note" value="${E(e.note || "")}" placeholder="例如：已轉達營養師，下週菜單會調整">` : ""}
 <div class="row"><div><label>處理進度（內部）</label><select data-ef="prog">${PROG.map(([k, v]) => `<option value="${k}" ${e.prog == k ? "selected" : ""}>${v}</option>`).join("")}</select><p class="mini">前台燈號：${H.chip(pubSt(e.prog))}${e.prog == "待查證" ? "（待查證時前台一律不顯示）" : ""}</p></div>
 <div><label>前台</label><label class="sw"><input type="checkbox" data-ef="pub" ${e.pub ? "checked" : ""}> 🌐 公開顯示</label><label class="sw"><input type="checkbox" data-ef="pin" ${e.pin ? "checked" : ""}> 📌 置頂精選</label><label class="sw"><input type="checkbox" data-ef="major" ${e.major ? "checked" : ""}> 📣 重大事件（時間軸分四階段）</label></div></div>
 <button class="g" data-efa="tpl">📣 套用重大事件範本（四階段時間軸＋常見 Q&A）</button>
@@ -377,7 +380,7 @@ async function efSave(btn) { const e = ef; if (!e.title.trim()) return toast("�
   if ((e.add.length || e.pub && e.ev.some(x => x.f && !x.h && !x.rm)) && !e.ok) return toast("請先確認照片沒有人臉、名牌等個資，並勾選確認（或把家代照片設為不公開）", 1);
   if (e.pub && e.prog == "待查證" && !confirm("進度還是「待查證」，前台不會顯示。仍要儲存嗎？")) return;
   run(async () => { const r = await api("issue_save", { id: e.id || undefined, date: e.date, title: e.title.trim(), summary: e.summary.trim(), reply: e.reply.trim(), prog: e.prog, public: e.pub, tags: e.tags, pin: e.pin, major: e.major, tl: e.tl, qa: e.qa,
-      photos: e.add.map(p => p.b64), caption: e.cap.trim(), removePhotos: e.ev.filter(x => x.rm).map(x => x.raw), captions: e.ev.filter(x => !x.rm).map(x => ({ u: x.raw, c: x.c, h: !!x.h })) });
+      photos: e.add.map(p => p.b64), caption: e.cap.trim(), note: (e.note || "").trim(), removePhotos: e.ev.filter(x => x.rm).map(x => x.raw), captions: e.ev.filter(x => !x.rm).map(x => ({ u: x.raw, c: x.c, h: !!x.h })) });
     ef = null; await reload(); return r; }, "✅ 已儲存", btn); }
 function efAct(t) { const a = t.dataset.efa, i = +t.dataset.i;
   if (a == "new") { ef = EF_NEW(); return drawEf(); }
@@ -440,8 +443,8 @@ function bindIss() { const w = $("issw");
     if (t.dataset.ie) { const r = S.issues.find(i => i.ID == t.dataset.ie); ef = efFrom(r);
       if (progOf(r) == "待查證" && !r["合併至"]) { ef.pub = true; if (ef.prog == "待查證") ef.prog = "已轉達"; toast("已預設「公開・已轉達」，調整後按「儲存」"); }
       drawEf(); return $("ef-box").scrollIntoView({ behavior: "smooth" }); }
-    if (t.dataset.id2) { const i = S.issues.find(x => x.ID == t.dataset.id2), k = kidsOf(i.ID).length; if (!confirm(`確定刪除「${i["標題"]}」與它的佐證照片？${k ? `\n已併入的 ${k} 則會恢復成獨立議題。` : ""}`)) return;
-      return run(async () => { for (const c of kidsOf(i.ID)) await api("issue_unmerge", { id: c.ID }); await api("issue_delete", { id: i.ID }); await reload(); }, "已刪除", t); }
+    if (t.dataset.id2) { const i = S.issues.find(x => x.ID == t.dataset.id2), k = kidsOf(i.ID).length; if (!confirm(`確定刪除「${i["標題"]}」與它的佐證照片？${k ? `\n已併入的 ${k} 則會改為「結案、不公開」（提報的家代會看到已結案）。` : ""}`)) return;
+      return run(async () => { for (const c of kidsOf(i.ID)) { await api("issue_unmerge", { id: c.ID }); await api("issue_save", { id: c.ID, public: false, prog: "結案", note: "幹部已整併處理，這則提報已結案，謝謝您的反映。" }); } await api("issue_delete", { id: i.ID }); await reload(); }, "已刪除", t); }
     if (t.dataset.ipub) { const i = S.issues.find(x => x.ID == t.dataset.ipub), on = i["公開"] == "否";
       if (on && progOf(i) == "待查證" && !confirm("進度還是「待查證」，公開後前台也不會顯示，要一起改成「已轉達」嗎？")) return;
       return run(async () => { await api("issue_save", Object.assign({ id: i.ID, public: on }, on && progOf(i) == "待查證" ? { prog: "已轉達" } : {})); await reload(); }, on ? "🌐 已公開" : "🙈 已改為不公開", t); }
