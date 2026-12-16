@@ -3,12 +3,12 @@
 // 部署：部署 → 管理部署作業 → 鉛筆圖示 → 版本選「新版本」→ 部署（網址不變）。KEY 沿用原本的指令碼屬性。
 // 試算表「不要」發布到網路，也不要分享給別人；所有資料只由這支程式讀寫。
 
-const VERSION = '3.6';
+const VERSION = '3.7';
 const TZ = 'Asia/Taipei';
 const PHOTO_FOLDER = '東門試菜照片';
 const WINDOW_DAYS = 2;   // 家代可在輪值日當天起、往後 2 天內補填
 const S_REC = '紀錄', S_ISS = '議題', S_SCH = '班表', S_ROS = '家代名冊', S_MENU = '菜單';
-const REC_COLS = ['ID', '日期', '姓名', '班級', '年級', '填報時間', '試菜內容', '照片連結', '狀態', '審核備註', '審核時間', '來源', '菜單圖片', '使用平台照片', '使用平台菜單'];
+const REC_COLS = ['ID', '日期', '姓名', '班級', '年級', '填報時間', '試菜內容', '照片連結', '狀態', '審核備註', '審核時間', '來源', '菜單圖片', '使用平台照片', '使用平台菜單', '代班'];
 const ISS_COLS = ['ID', '日期', '標題', '摘要', '回覆', '狀態', '照片連結', '公開', '建立時間', '更新時間', '分類', '進度', '時間軸', '問答', '佐證', '置頂', '重大', '合併至', '來源', '提報人', '班級'];
 // 議題：內部「進度」五段 → 前台只看到三種狀態燈號
 const PROG = ['待查證', '已轉達', '已回覆', '持續追蹤', '結案'];
@@ -194,7 +194,7 @@ function publicData_() {
   // 只輸出公開、沒有被合併的議題；不含提報人、班級、來源、內部進度
   const q = rows_(tbl_(S_ISS, ISS_COLS)).filter(function (r) { return r['公開'] !== '否' && !r['合併至'] && progOf_(r) !== '待查證'; }).map(function (r) {
     return { 'ID': r['ID'], '日期': ds_(r['日期']), '標題': r['標題'], '反映摘要': r['摘要'], '營養師回覆': r['回覆'], '狀態': pubSt_(progOf_(r)), '照片連結': r['照片連結'],
-      '分類': r['分類'], '時間軸': r['時間軸'], '問答': r['問答'], '佐證': r['佐證'], '置頂': r['置頂'], '重大': r['重大'], '更新時間': String(r['更新時間'] || '').slice(0, 10) };
+      '分類': r['分類'], '時間軸': r['時間軸'], '問答': r['問答'], '佐證': JSON.stringify(jsonOf_(r['佐證'], []).filter(function (x) { return !x.h; }).map(function (x) { return { u: x.u, c: x.c || '' }; })), '置頂': r['置頂'], '重大': r['重大'], '更新時間': String(r['更新時間'] || '').slice(0, 10) };
   });
   return { status: 'success', version: VERSION, l: l, q: q };
 }
@@ -205,20 +205,29 @@ function repByToken_(tok) {
   const r = rows_(tbl_(S_ROS, ROS_COLS)).filter(function (x) { return x['Token'] === tok && x['啟用'] !== '否'; });
   return r.length ? r[0] : null;
 }
+function mask_(n) { n = String(n || ''); return n.length <= 1 ? n : n.length == 2 ? n[0] + '○' : n[0] + '○'.repeat(n.length - 2) + n.slice(-1); }
 function repInfo_(tok) {
   const rep = repByToken_(tok); if (!rep) return err_('連結無效或已停用，請向幹部確認');
   const today = today_(), minD = addDays_(today, -WINDOW_DAYS);
   const sched = rows_(tbl_(S_SCH, SCH_COLS)).filter(function (r) { return r['姓名'] === rep['姓名']; }).map(function (r) { return ds_(r['日期']); }).sort();
   const mine = rows_(tbl_(S_REC, REC_COLS)).filter(function (r) { return r['姓名'] === rep['姓名'] && r['狀態'] !== '隱藏'; });
   const rec = function (d) { return mine.filter(function (r) { return ds_(r['日期']) === d; })[0]; };
+  const allRec = rows_(tbl_(S_REC, REC_COLS)).filter(function (r) { return r['狀態'] !== '隱藏'; }), allSch = rows_(tbl_(S_SCH, SCH_COLS));
+  const covered = function (n, d) { return allRec.some(function (r) { return ds_(r['日期']) === d && (r['姓名'] === n || r['代班'] === n); }); };
+  // 可以幫忙代班的輪值（同樣只開放今天與前 WINDOW_DAYS 天、還沒有人填、不是自己的輪值日）；其他家代姓名遮一個字
+  const subs = allSch.map(function (r) { return { d: ds_(r['日期']), n: r['姓名'], c: String(r['班級'] || '') }; }).filter(function (x) {
+    return x.d <= today && x.d >= minD && x.n !== rep['姓名'] && sched.indexOf(x.d) < 0 && !covered(x.n, x.d) && !mine.some(function (r) { return ds_(r['日期']) === x.d; }); })
+    .map(function (x) { return { d: x.d, c: x.c, n: mask_(x.n) }; }).sort(function (a, b) { return a.d < b.d ? 1 : a.d > b.d ? -1 : a.c < b.c ? -1 : 1; });
   const lockedRec = function (r) { return !!r && (r['狀態'] === '已發布' || r['狀態'] === '僅記錄' || (r['來源'] && r['來源'] !== '家代填報')); };
   let fetched = 0;
   return {
     status: 'success', name: rep['姓名'], cls: rep['班級'], today: today,
-    open: sched.filter(function (d) { return d <= today && d >= minD; }).map(function (d) {
+    subs: subs,
+    open: sched.filter(function (d) { return d <= today && d >= minD; }).concat(mine.filter(function (r) { return r['代班'] && sched.indexOf(ds_(r['日期'])) < 0 && ds_(r['日期']) >= minD; }).map(function (r) { return ds_(r['日期']); })).map(function (d) {
       const r = rec(d); let m = { dishes: '' };
+      const sub = r && r['代班'] ? { c: String((allSch.filter(function (x) { return x['姓名'] === r['代班'] && ds_(x['日期']) === d; })[0] || {})['班級'] || ''), n: mask_(r['代班']) } : null;
       try { m = menuFor_(d, fetched++ < 2, false, true); } catch (e) {}
-      return { d: d, s: r ? r['狀態'] : '', locked: lockedRec(r), text: r ? r['試菜內容'] : '', note: r ? r['審核備註'] : '', nph: r && r['照片連結'] ? r['照片連結'].split(',').filter(Boolean).length : 0, menu: m.dishes || '', menuSrc: m.source || '', plat: m.plat || [], pics: m.pics || [], nut: m.nut || null, usePics: !r || r['使用平台照片'] !== '否', useMenu: !r || r['使用平台菜單'] !== '否' };
+      return { d: d, sub: sub, s: r ? r['狀態'] : '', locked: lockedRec(r), text: r ? r['試菜內容'] : '', note: r ? r['審核備註'] : '', nph: r && r['照片連結'] ? r['照片連結'].split(',').filter(Boolean).length : 0, menu: m.dishes || '', menuSrc: m.source || '', plat: m.plat || [], pics: m.pics || [], nut: m.nut || null, usePics: !r || r['使用平台照片'] !== '否', useMenu: !r || r['使用平台菜單'] !== '否' };
     }),
     upcoming: sched.filter(function (d) { return d > today; }).slice(0, 5),
     myIssues: rows_(tbl_(S_ISS, ISS_COLS)).filter(function (r) { return r['來源'] === '家代提報' && r['提報人'] === rep['姓名']; })
@@ -227,15 +236,23 @@ function repInfo_(tok) {
         return { d: ds_(r['日期']), title: r['標題'], cat: r['分類'], prog: progOf_(src), merged: !!m, mergedTitle: m ? m['標題'] : '', pub: src['公開'] !== '否' && progOf_(src) !== '待查證' };
       }),
     history: mine.sort(function (a, b) { return ds_(a['日期']) < ds_(b['日期']) ? 1 : -1; }).slice(0, 40).map(function (r) {
-      return { d: ds_(r['日期']), s: r['狀態'], src: r['來源'] || '', note: r['審核備註'], text: r['試菜內容'], ph: String(r['照片連結'] || '').split(',').filter(Boolean) };
+      return { d: ds_(r['日期']), s: r['狀態'], sub: r['代班'] ? mask_(r['代班']) : '', src: r['來源'] || '', note: r['審核備註'], text: r['試菜內容'], ph: String(r['照片連結'] || '').split(',').filter(Boolean) };
     })
   };
 }
 function submit_(b) {
   const rep = repByToken_(b.t); if (!rep) return err_('連結無效或已停用，請向幹部確認');
   const date = ds_(b.date), today = today_();
-  const mySched = rows_(tbl_(S_SCH, SCH_COLS)).some(function (r) { return r['姓名'] === rep['姓名'] && ds_(r['日期']) === date; });
-  if (!mySched) return err_('這一天不是你的輪值日');
+  const sch = rows_(tbl_(S_SCH, SCH_COLS)).filter(function (r) { return ds_(r['日期']) === date; });
+  const mySched = sch.some(function (r) { return r['姓名'] === rep['姓名']; });
+  let subFor = '';
+  if (b.sub) {   // 代班：幫當天排班的某位家代填（用班級對應）
+    const o = sch.filter(function (r) { return String(r['班級']) === String(b.sub) && r['姓名'] !== rep['姓名']; })[0];
+    if (!o) return err_('找不到這一天 ' + b.sub + ' 的輪值，請重新整理'); subFor = o['姓名'];
+    const other = rows_(tbl_(S_REC, REC_COLS)).some(function (r) { return ds_(r['日期']) === date && r['狀態'] !== '隱藏' && r['姓名'] !== rep['姓名'] && (r['姓名'] === subFor || r['代班'] === subFor); });
+    if (other) return err_('這個輪值已經有人填了');
+    if (mySched) return err_('這天你自己也有輪值，請直接填自己的紀錄');
+  } else if (!mySched) return err_('這一天不是你的輪值日');
   if (date > today || date < addDays_(today, -WINDOW_DAYS)) return err_('只能填寫今天（或輪值後 ' + WINDOW_DAYS + ' 天內補填）的紀錄');
   const text = String(b.text || '').trim().slice(0, 2000), photos = (b.photos || []).slice(0, 6);
   if (!text && !photos.length) return err_('請填寫試菜心得或附照片');
@@ -244,7 +261,7 @@ function submit_(b) {
   if (ex && (ex['狀態'] === '已發布' || ex['狀態'] === '僅記錄' || (ex['來源'] && ex['來源'] !== '家代填報'))) return err_('這筆已由幹部登錄或已上線，無法修改；如需更正請聯絡幹部');
   let ph = ex ? ex['照片連結'] : '';
   if (photos.length) { trashPhotos_(ph); ph = savePhotos_(photos, date); }
-  const data = { '日期': date, '姓名': rep['姓名'], '班級': rep['班級'], '年級': rep['年級'], '填報時間': now_(), '試菜內容': text, '照片連結': ph, '狀態': '待審', '審核備註': '', '來源': '家代填報', '使用平台照片': b.usePics === false ? '否' : '是', '使用平台菜單': b.useMenu === false ? '否' : '是' };
+  const data = { '日期': date, '姓名': rep['姓名'], '班級': rep['班級'], '年級': rep['年級'], '填報時間': now_(), '試菜內容': text, '照片連結': ph, '狀態': '待審', '審核備註': '', '來源': '家代填報', '使用平台照片': b.usePics === false ? '否' : '是', '使用平台菜單': b.useMenu === false ? '否' : '是', '代班': subFor };
   // 家代裝置查到的平台菜單（伺服器沒有存到時才採用；照片網址限平台網域）
   try { if (b.menu && b.menu.dishes && b.menu.dishes.length && !menuFor_(date, false, false).plat.length) menuSet_({ date: date, platform: b.menu }); } catch (e) {}
   if (ex) set_(t, ex._r, data); else { data['ID'] = id_(); add_(t, data); }
@@ -282,6 +299,7 @@ function recUpdate_(b) {
   if (b.text != null) o['試菜內容'] = String(b.text).slice(0, 2000);
   if (b.date) o['日期'] = ds_(b.date);
   if (b.name != null) o['姓名'] = b.name;
+  if (b.sub != null) o['代班'] = String(b.sub).trim();
   if (b.cls != null) { o['班級'] = b.cls; o['年級'] = gradeOf_(b.cls); }
   if (b.usePics != null) o['使用平台照片'] = b.usePics ? '是' : '否';
   if (b.useMenu != null) o['使用平台菜單'] = b.useMenu ? '是' : '否';
@@ -302,7 +320,7 @@ function recAdd_(b) {   // 補登：可一次多筆，預設直接上線；回�
     if (name && have.some(function (r) { return r['姓名'] === name && ds_(r['日期']) === d && r['狀態'] !== '隱藏'; })) { skipped.push(d + ' ' + name); ids.push(null); return; }
     const st = x.status || '已發布', pub = st !== '待審', nid = id_(); ids.push(nid);
     add_(t, { 'ID': nid, '日期': d, '姓名': name, '班級': x.cls || '', '年級': gradeOf_(x.cls), '填報時間': now_(), '試菜內容': String(x.text || '').slice(0, 2000),
-      '照片連結': savePhotos_(x.photos, d), '狀態': st, '審核時間': pub ? now_() : '', '來源': x.source || '幹部補登', '使用平台照片': x.usePics == null ? '' : (x.usePics ? '是' : '否'), '使用平台菜單': x.useMenu == null ? '' : (x.useMenu ? '是' : '否') });
+      '照片連結': savePhotos_(x.photos, d), '狀態': st, '審核時間': pub ? now_() : '', '來源': x.source || '幹部補登', '使用平台照片': x.usePics == null ? '' : (x.usePics ? '是' : '否'), '使用平台菜單': x.useMenu == null ? '' : (x.useMenu ? '是' : '否'), '代班': String(x.sub || '').trim() });
     have.push({ '姓名': name, '日期': d, '狀態': '已發布' });   // 同一批內的重複也要擋下
     n++;
   });
@@ -367,8 +385,9 @@ function issueSave_(b) {
   if (prog) { o['進度'] = prog; o['狀態'] = pubSt_(prog); }
   let ph = ex ? String(ex['照片連結'] || '').split(',').filter(Boolean) : [], ev = ex ? jsonOf_(ex['佐證'], []) : [];
   (b.removePhotos || []).forEach(function (u) { trashPhotos_(u); ph = ph.filter(function (x) { return x !== u; }); ev = ev.filter(function (x) { return x.u !== u; }); });
-  (b.captions || []).forEach(function (c) { ev.forEach(function (x) { if (x.u === c.u) x.c = String(c.c || '').slice(0, 100); }); });
-  const add = savePhotos_(b.photos, d); if (add) add.split(',').forEach(function (u) { ev.push({ u: u, c: String(b.caption || '').slice(0, 100) }); });
+  if (b.captions) { ph.forEach(function (u) { ev.unshift({ u: u, c: '' }); }); ph = []; }   // 舊的「照片連結」併入佐證，才能加圖說、隱藏
+  (b.captions || []).forEach(function (c) { ev.forEach(function (x) { if (x.u === c.u) { x.c = String(c.c || '').slice(0, 100); if (c.h) x.h = 1; else delete x.h; } }); });
+  const add = savePhotos_(b.photos, d); if (add) add.split(',').forEach(function (u) { const e = { u: u, c: String(b.caption || '').slice(0, 100) }; if (b.photoFrom) e.f = b.photoFrom; ev.push(e); });
   o['照片連結'] = ph.join(','); o['佐證'] = JSON.stringify(ev);
   if (ex) set_(t, ex._r, o);
   else { o['ID'] = id_(); o['建立時間'] = now_(); o['日期'] = d; o['來源'] = b.source || '幹部'; if (o['公開'] == null) o['公開'] = '否'; add_(t, o); return { status: 'success', id: o['ID'] }; }
@@ -393,7 +412,7 @@ function issueMerge_(b) {
     if (txt) tl.push({ d: ds_(c['日期']), k: '提報', t: txt });
     if (c['回覆']) tl.push({ d: ds_(c['日期']), k: '說明', t: c['回覆'] });
     jsonOf_(c['時間軸'], []).forEach(function (x) { tl.push(x); });
-    String(c['照片連結'] || '').split(',').filter(Boolean).concat(jsonOf_(c['佐證'], []).map(function (x) { return x.u; })).forEach(function (u) { if (ph.indexOf(u) < 0 && !ev.some(function (x) { return x.u === u; })) ev.push({ u: u, c: '' }); });
+    String(c['照片連結'] || '').split(',').filter(Boolean).map(function (u) { return { u: u, c: '' }; }).concat(jsonOf_(c['佐證'], [])).forEach(function (e) { if (ph.indexOf(e.u) < 0 && !ev.some(function (x) { return x.u === e.u; })) ev.push(e); });
     set_(t, c._r, { '合併至': b.into, '公開': '否', '更新時間': now_() }); n++;
   });
   set_(t, main._r, { '時間軸': JSON.stringify(cleanTl_(tl)), '佐證': JSON.stringify(ev), '更新時間': now_() });
@@ -414,7 +433,7 @@ function reportIssue_(b) {
   if (n >= REPORT_PER_DAY) return err_('今天已提報 ' + n + ' 則，請明天再提報，或直接聯絡幹部');
   const d = ds_(b.date || today); if (d > today) return err_('發生日期不能是未來');
   const title = String(b.title || '').trim() || text.split('\n')[0].slice(0, 24);
-  const r = issueSave_({ date: d, title: title, summary: text, tags: cleanCats_([b.cat]), photos: (b.photos || []).slice(0, 4), caption: '家代現場照片', public: false, prog: '待查證', source: '家代提報' });
+  const r = issueSave_({ date: d, title: title, summary: text, tags: cleanCats_([b.cat]), photos: (b.photos || []).slice(0, 4), caption: '', photoFrom: '家代', public: false, prog: '待查證', source: '家代提報' });
   set_(t, recById_(t, r.id)._r, { '提報人': rep['姓名'], '班級': rep['班級'] });
   return { status: 'success' };
 }

@@ -86,7 +86,8 @@ LC.trials = (msgs, opts) => { const o = opts || {}, roster = o.roster || [], sch
 const NEG = /太鹹|偏鹹|好鹹|太淡|偏淡|沒味道|太油|偏油|油膩|太辣|偏辣|好辣|腥|臭|怪味|油耗|異味|異物|頭髮|蟲|蒼蠅|塑膠|鐵絲|不熟|沒熟|沒有熟|未熟|沒煮熟|粉紅|帶血|半生|生的|過硬|太硬|偏硬|很硬|太軟|爛爛|糊掉|冷掉|冰冷|涼掉|是涼的|不夠吃|吃不飽|份量少|太少|剩食|剩菜|浪費|過敏|腸胃|拉肚子|腹瀉|肚子痛|不舒服|嘔吐|吐了|衛生|發霉|酸掉|壞掉|過期|刺很多|魚刺|有刺|骨頭|碎骨|難吃|不好吃|不敢吃|吃不完|太乾|偏乾|很乾|沒有水果|食安|檢驗|抽驗|中毒|燙傷|溫度不夠/;
 const ASK = /反映|建議|希望|請問|疑問|擔心|改善|改進|可否|能不能|能否|是否|為什麼|為何|怎麼會/;
 const FOOD = /菜|飯|湯|肉|魚|雞|豬|牛|蛋|豆|麵|粥|水果|午餐|營養|廠商|團膳|口味|味道|份量|餐|食材|調味|烹調|廚/;
-const REPLY_KW = /(?:營養師|學校|校方|學務處|學務主任|午餐秘書|衛生組|廠商|委員會|總務處)[^。\n]{0,8}(?:回覆|回應|說明|表示|答覆|已|會|將|處理|改善|轉知)|^(?:回覆|說明|營養師回覆|學校回覆)[:：]|已(?:轉知|反映給?|請廠商|改善|處理)|將(?:改善|調整|檢討)/;
+const REPLY_WHO = /營養師|學務|校方|學校|主任|午餐秘書|衛生組|校長/;
+const REPLY_KW = /(?:營養師|學校|校方|學務處|學務主任|午餐秘書|衛生組|廠商|委員會|總務處)[^。\n]{0,8}(?:回覆|回應|說明|表示|答覆|已|會|將|處理|改善|轉知)|^(?:回覆|說明|營養師回覆|學校回覆)[:：]|已(?:經)?(?:轉知|反映給?|請廠商|要求廠商|改善|處理|回收)|將(?:改善|調整|檢討)/;
 const STOP = new Set("的了是在有和與也都就要會很還請我你他她們這那個一不嗎呢吧啊喔哦耶嗯".split(""));
 const FILLER = /反映|建議|希望|請問|覺得|不敢吃|一下|謝謝|感謝|可以|孩子|小孩|小朋友|今天|明天|昨天|真的|很多|有點|比較|營養師|回覆|說明|廠商|學校|已經|之後|問題/g;
 const grams = s => { const t = String(s).replace(FILLER, " ").replace(/[^一-鿿A-Za-z0-9]/g, " "), g = new Set();
@@ -99,6 +100,25 @@ LC.strip = (text, names) => { let t = String(text);
   [...(names || [])].filter(n => n && n.length >= 2).sort((a, b) => b.length - a.length).forEach(n => { t = t.split(n).join("○○"); });
   return t.replace(/@\S+/g, "").replace(/09\d{2}[-\s]?\d{3}[-\s]?\d{3}/g, "（電話已移除）").replace(/[ \t]+\n/g, "\n").trim(); };
 LC.isReply = t => REPLY_KW.test(t);
+// ---- 摘要濃縮：去掉口語、情緒、客套與人名，留下具體事實（一段話）----
+const SURN = "王李張劉陳楊黃趙吳周徐孫馬朱胡郭何高林羅鄭梁謝宋唐許韓馮鄧曹彭曾蕭田董袁潘蔡蔣余于杜葉程蘇魏呂丁任沈姚盧姜崔鍾譚陸汪范金石廖賈夏韋付方白鄒孟熊秦邱江尹薛閻段雷侯龍史陶黎賀顧毛郝龔邵萬錢嚴覃武戴莫孔向湯簡賴游詹施洪柯翁卓涂紀溫鄞連歐傅藍彭";
+const ROLE = "營養師|老師|主任|組長|校長|護理師|阿姨|廚師|老闆|經理|專員|秘書|委員|會長|媽媽|媽咪|爸爸|爸比|阿嬤|阿公|家長|媽|爸";
+const ROLE_RE = new RegExp(`([A-Za-z]{2,12}|[${SURN}][\u4e00-\u9fff]{0,2}?)\s*(${ROLE})`, "g");
+const KEEP_PRE = /(?:學務|教務|總務|輔導|班導|導|級任|科任|午餐|衛生|護理|健康中心|學校|校方|廠商|團膳|的|位|個|家|和|跟|與|給|向|請|問|各|全|新|代|班|校|副|代理)$/;
+const roleOf = r => /媽|爸|阿嬤|阿公|家長/.test(r) ? "家長" : r;
+LC.unname = (text, names) => { let t = LC.strip(String(text).replace(/(?:感謝|謝謝|多謝)[^，,。！!\n]{0,12}?(?:反映|提醒|告知|分享|提供|回報)[，,。！!～~]*/g, ""), names).replace(/○○\s*(媽媽|媽咪|媽|爸爸|爸比|爸|家長)/g, "家長").replace(/○○\s*/g, "");
+  return t.replace(ROLE_RE, (all, pre, r) => KEEP_PRE.test(pre) || /^(?:張貼|高溫|高麗|方便|金額|白飯|白菜|黃瓜|陳皮|林口|石斑|江浙|余|向來|任何|周邊|周三|周一|周二|周四|周五|方式|方案|程序|段考|史上)/.test(pre + r) ? all : roleOf(r)); };
+const ORAL = /哈{2,}|呵{2,}|XD+|QQ|囧|ㄏ+|嗚+|哭哭|笑死|[～~]+|(?:喔|哦|啦|耶|欸|唷|呦|嘛|齁|吼|捏|咧|吧|呀|ㄟ|ㄛ)(?=[，。！？!?,\s]|$)|^(?:那個|就是|其實|然後|話說|老實說|說真的|坦白說|不好意思|抱歉|打擾了?|想說|我覺得|個人覺得|感覺)[，,]?/g;
+const POLITE = /^(?:各位(?:家長|夥伴|代表)?|大家|家長們)?(?:好|午安|早安|晚安)?[，,！!]?$|^(?:謝謝|感謝|辛苦了|收到|好的|了解|麻煩了?|拜託|先這樣)[^。]{0,12}$|^感謝[^。]{0,10}(?:反映|提供|分享|關心|告知)/;
+const KID = /我家(?:的)?(?:小孩|孩子|寶貝|女兒|兒子|小朋友)|我們家(?:的)?(?:小孩|孩子|小朋友)|孩子們|小朋友們?|小孩子?/g;
+const LEAD = /^(?:各位(?:家長|夥伴|代表)?(?:好|午安)?|大家好|您好|你好|跟大家(?:說|報告)一下|想(?:要)?(?:跟大家)?(?:反映|請問|詢問|分享)(?:一下)?|請問(?:一下)?|反映(?:一下)?|另外|補充(?:一下)?|再來|還有)[，,：:\s]*/;
+LC.brief = (texts, names, max) => { const out = [];
+  [].concat(texts).forEach(tx => LC.unname(tx, names).split(/[\n。！？!?；;]+/).forEach(x => {
+    let t = x.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, "").replace(ORAL, "").replace(LEAD, "").replace(LEAD, "").replace(AGREE, "").replace(KID, "學生").replace(/今天|今日/g, "當日").replace(/昨天/g, "前一日").replace(/我們班(?:上)?也(?:是|有|一樣)/g, "其他班級也有相同情形").replace(/(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])/g, "，").replace(/真的|超級?|好像|有點|蠻|滿|整個|根本|居然|竟然|完全/g, m => m == "完全" ? m : "").replace(/\s+/g, " ").replace(/^[，,、\s]+|[，,、\s]+$/g, "").trim();
+    if (t.length < 4 || POLITE.test(t) || /^(?:請問)?(?:可以|能不能|要不要|該不該)(?:跟[^，]{0,6})?反映(?:一下)?嗎?$/.test(t) || LC.isChat(t) && !SPEC.test(t)) return;
+    if (out.some(o => o.includes(t) || LC.sim(o, t) > .7)) return; const k = out.findIndex(o => t.includes(o)); if (k >= 0) out[k] = t; else out.push(t); }));
+  let r = out.join("；"); if (max && r.length > max) { r = ""; for (const o of out) { if ((r + "；" + o).length > max && r) break; r += (r ? "；" : "") + o; } if (r.length > max) r = r.slice(0, max - 1) + "…"; }
+  return r ? r + "。" : ""; };
 // 純情緒、閒聊（沒有具體事實）不算議題
 const EMO = /^(?:天啊|天哪|好扯|太扯|扯|傻眼|太誇張|誇張|無言|真的假的|太可怕|好可怕|好恐怖|氣死|超生氣|好生氣|不敢相信|心疼|唉|哇|蛤|嗯嗯|收到|謝謝|感謝|辛苦了|好的|了解|讚|\+1|同意|附議)/;
 const SPEC = /\d|今天|昨天|早上|中午|[一二三四五六七八九十]年級|\d{3}班|班上|魚|肉|雞|豬|牛|蛋|飯|湯|菜|麵|水果|便當|餐|廠商|營養師|學校|廚房|檢驗|留樣|溫度|異物|蟲|頭髮|腸胃|拉肚子|嘔吐|過敏/;
@@ -112,13 +132,13 @@ const CATRE = [["食安與衛生", /異物|頭髮|蟲|蒼蠅|塑膠|鐵絲|不�
 LC.cats = t => { const r = CATRE.filter(([, re]) => re.test(t)).map(([c]) => c); return r.length ? r : ["其他"]; };
 LC.isIssue = t => { const s = String(t).trim(); return s.length >= 8 && !LC.isChat(s) && (NEG.test(s) || (ASK.test(s) && FOOD.test(s)) || (REPLY_KW.test(s) && FOOD.test(s))); };
 const title = t => { let s = String(t).split("\n").map(x => x.trim()).find(x => x.length >= 4) || String(t).trim();
-  s = s.replace(AGREE, "").replace(/^(?:各位|大家好|您好|你好|想(?:要)?(?:跟大家)?(?:反映|請問|詢問)(?:一下)?|請問(?:一下)?|反映(?:一下)?|另外|補充)[，,：:\s]*/g, "").replace(/[，。！？!?、,].*$/, "");
+  s = s.replace(AGREE, "").replace(/^(?:今天|今日|昨天)的?/, "").replace(/^(?:各位|大家好|您好|你好|想(?:要)?(?:跟大家)?(?:反映|請問|詢問)(?:一下)?|請問(?:一下)?|反映(?:一下)?|另外|補充)[，,：:\s]*/g, "").replace(/[，。！？!?、,].*$/, "");
   return s.slice(0, 24) || "（請填標題）"; };
 // opts：{ issues:[{ID,日期,標題,摘要,回覆,狀態}], names:[要遮蔽的姓名], skipTrial:true }
 LC.issues = (msgs, opts) => { const o = opts || {}, hide = new Set([...(o.names || []), ...msgs.map(m => m.who).filter(Boolean)]);
-  const cand = msgs.filter(m => m.text && !(o.skipTrial !== false && LC.isTrial(m.text) && !LC.isReply(m.text)) && LC.isIssue(m.text));
+  const cand = msgs.filter(m => m.text && !(o.skipTrial !== false && LC.isTrial(m.text) && !LC.isReply(m.text)) && (LC.isIssue(m.text) || REPLY_WHO.test(m.who || "") && FOOD.test(m.text) && !LC.isChat(m.text)));
   const cl = [];
-  cand.forEach(m => { const g = grams(m.text), rep = LC.isReply(m.text); let best = null, bs = 0;
+  cand.forEach(m => { const g = grams(m.text), rep = LC.isReply(m.text) || REPLY_WHO.test(m.who || ""); let best = null, bs = 0;
     if (o.byDay) { best = cl.find(c => c.d == m.d) || (rep ? [...cl].reverse().find(c => !m.d || days(m.d, c.last) <= 7) : null) || null; bs = best ? 1 : 0; }   // 同一天的訊息視為同一事件（例如 12/9 食安事件）
     else cl.forEach(c => { if (m.d && c.d && days(m.d, c.last) > (rep ? 14 : 7)) return; let s = LC.sim(g, c.g);
       const near = c.last == m.d && c.lastI >= m.i - 4;   // 同一天、相隔幾則訊息內＝多半在接話
@@ -128,11 +148,11 @@ LC.issues = (msgs, opts) => { const o = opts || {}, hide = new Set([...(o.names 
     if (best && bs >= (rep ? .12 : best.last == m.d ? .25 : .32)) { best.msgs.push(m); (rep ? best.reply : best.ask).push(m); g.forEach(x => best.g.add(x)); best.last = m.d || best.last; best.lastI = m.i; if (m.who) best.who.add(m.who); }
     else cl.push({ d: m.d, last: m.d, lastI: m.i, g, msgs: [m], ask: rep ? [] : [m], reply: rep ? [m] : [], who: new Set(m.who ? [m.who] : []) }); });
   const iss = (o.issues || []).map(i => ({ i, g: grams(i["標題"] + " " + i["標題"] + " " + i["摘要"] + " " + i["回覆"]) }));
-  return cl.map(c => { const txt = a => a.map(m => LC.strip(m.text, hide)).join("\n");
-    const summary = txt(c.ask), reply = txt(c.reply), base = c.ask.find(m => !AGREE.test(m.text.trim())) || c.ask[0] || c.reply[0];
+  return cl.map(c => {
+    const summary = LC.brief(c.ask.map(m => m.text), hide, 160), reply = LC.brief(c.reply.map(m => m.text), hide, 160), base = c.ask.find(m => !AGREE.test(m.text.trim())) || c.ask[0] || c.reply[0];
     const match = iss.map(x => ({ id: x.i.ID, title: x.i["標題"], s: LC.sim(c.g, x.g) - (c.d && x.i["日期"] && days(c.d, x.i["日期"]) > 30 ? .15 : 0) })).filter(x => x.s >= .12).sort((a, b) => b.s - a.s).slice(0, 5);
     const top = match[0] && match[0].s >= .18 ? match[0] : null;
-    return { d: c.d, title: title(base.text), summary, reply, tags: LC.cats(c.msgs.map(m => m.text).join("\n")), status: reply ? "已回覆" : "追蹤中", match, act: top ? top.id : "new", raw: c.msgs.map(m => ({ d: m.d, t: m.t, who: m.who, text: m.text, reply: LC.isReply(m.text) })) }; });
+    return { d: c.d, title: title((LC.brief([base.text], hide) || LC.unname(base.text, hide)).replace(/^(?:當日|前一日)的?/, "")), summary, reply, tags: LC.cats(c.msgs.map(m => m.text).join("\n")), status: reply ? "已回覆" : "追蹤中", match, act: top ? top.id : "new", raw: c.msgs.map(m => ({ d: m.d, t: m.t, who: m.who, text: m.text, reply: LC.isReply(m.text) || REPLY_WHO.test(m.who || "") })) }; });
 };
 // 更新既有議題：把新的內容接在後面（已有的句子不重複）
 LC.merge = (old, add) => { old = String(old || "").trim(); add = String(add || "").trim(); if (!add) return old; if (!old) return add;
