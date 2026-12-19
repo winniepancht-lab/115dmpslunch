@@ -22,6 +22,26 @@ H.chip = s => s == "追蹤中" ? `<span class="chip wait">⏳ 追蹤中</span>` 
 // ---- 議題：分類、前台三種狀態、時間軸階段 ----
 H.CATS = ["食安與衛生", "菜色與份量", "溫度與供餐時間", "特殊飲食／過敏", "制度與流程", "其他"];
 H.CAT_ICON = { "食安與衛生": "🧪", "菜色與份量": "🍱", "溫度與供餐時間": "🌡️", "特殊飲食／過敏": "🥜", "制度與流程": "📑", "其他": "📌" };
+// 發布／說明單位、影響年級（v4.0）
+H.UNITS = ["家長會", "學校", "營養師", "廠商", "教育局", "衛生局", "其他"];
+H.UNIT_ICON = { "家長會": "👪", "學校": "🏫", "營養師": "🥗", "廠商": "🚚", "教育局": "🏛️", "衛生局": "🩺", "其他": "📌" };
+H.GRADES = [["1", "一年級"], ["2", "二年級"], ["3", "三年級"], ["4", "四年級"], ["5", "五年級"], ["6", "六年級"], ["幼", "附幼"], ["全校", "全校"]];
+H.GN = Object.fromEntries(H.GRADES);
+H.CAT_COLOR = { "食安與衛生": "#ef6f5e", "菜色與份量": "#f5a524", "溫度與供餐時間": "#3f9be0", "特殊飲食／過敏": "#9b6cf0", "制度與流程": "#3fae6c", "其他": "#8a869a" };
+const CN = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
+H.gradesOf = t => { t = String(t || ""); if (/全校|全體(?:學生|師生)|各年級/.test(t)) return ["全校"]; const g = new Set();
+  if (/低年級/.test(t)) { g.add("1"); g.add("2"); } if (/中年級/.test(t)) { g.add("3"); g.add("4"); } if (/高年級/.test(t)) { g.add("5"); g.add("6"); }
+  (t.match(/[一二三四五六1-6](?=\s*年級)/g) || []).forEach(c => g.add(String(CN[c] || c)));
+  (t.match(/(?<![\d\/.:：-])[1-6](?:0\d|1[01])(?=\s*班|\s*的|\s*也|[、，,\s]|$)(?![\d年元分人位件次%])/g) || []).forEach(c => g.add(c[0]));
+  if (/附幼|幼兒園|幼稚園|(?:蜜蜂|天鵝|獅子|猴子|綿羊)班/.test(t)) g.add("幼");
+  return [...g].sort(); };
+H.unitsOf = t => { t = String(t || ""); const u = [];
+  if (/家長會|會長|家代|家長代表|幹部/.test(t)) u.push("家長會"); if (/學校|校方|學務|校長|主任|午餐秘書|衛生組|總務處/.test(t)) u.push("學校");
+  if (/營養師/.test(t)) u.push("營養師"); if (/廠商|業者|團膳|餐盒|食品公司|新北食品/.test(t)) u.push("廠商"); if (/教育局/.test(t)) u.push("教育局"); if (/衛生局|衛福|稽查員/.test(t)) u.push("衛生局");
+  return u; };
+H.today = () => new Date(Date.now() + 8 * 36e5).toISOString().slice(0, 10);
+H.ago = d => { if (!d) return ""; const n = Math.round((new Date(H.today() + "T12:00:00Z") - new Date(String(d).slice(0, 10) + "T12:00:00Z")) / 864e5);
+  return n <= 0 ? "今天" : n == 1 ? "昨天" : n < 7 ? n + " 天前" : n < 31 ? Math.floor(n / 7) + " 週前" : n < 365 ? Math.floor(n / 30) + " 個月前" : H.md(d); };
 H.stKey = s => s == "追蹤中" ? "wait" : s == "已結案" ? "done" : "ok";   // 舊資料「已說明」歸在已回覆
 H.TL = [["通報", "事件發生與通報經過"], ["查核", "當日與後續查核（廚房／廠商／食材留樣）"], ["說明", "校方與營養師正式說明"], ["改善", "後續預防與改善措施"], ["進度", "進度更新"], ["提報", "家長提報"]];
 H.TLN = Object.fromEntries(H.TL);
@@ -85,6 +105,11 @@ H.build = (lunch, qa) => {
     const ev = [...H.urls(r["照片連結"]).map(u => ({ u, c: "" })), ...js("佐證", []).map(x => ({ u: H.photo(String(x.u || "")), c: x.c || "" }))].filter(x => x.u);
     sem(d).qa.push({ id: r["ID"] || "", d, t, q: String(r["反映摘要"] || "").trim(), a, s: String(r["狀態"] || "").trim() || (a ? "已回覆" : "追蹤中"), ph: ev.map(x => x.u), ev,
       tags: String(r["分類"] || "").split(",").filter(Boolean), tl: js("時間軸", []), qas: js("問答", []), pin: r["置頂"] == "是", major: r["重大"] == "是", up: r["更新時間"] || "" });
+    const q = sem(d).qa[sem(d).qa.length - 1], all = [q.t, q.q, ...q.tl.map(x => x.t)].join("\n");
+    q.grades = String(r["年級"] || "").split(",").filter(Boolean); if (!q.grades.length) q.grades = H.gradesOf(all);   // 沒有標年級時，從內容推測
+    q.units = [...new Set([...String(r["單位"] || "").split(",").filter(Boolean), ...q.tl.map(x => x.u).filter(Boolean)])];
+    if (!q.units.length && q.a) q.units = ["營養師"];   // 舊資料：回覆欄是「營養師回覆」
+    if (!q.units.length) q.units = H.unitsOf(q.tl.map(x => x.t).join("\n"));
   });
   return Object.values(M).sort((a, b) => a.id < b.id ? -1 : 1).map(s => {
     const days = Object.values(s.dm).sort((a, b) => a.d < b.d ? -1 : 1), set = new Set(DEF[s.t]);
@@ -162,21 +187,31 @@ ${x.plat.length ? `<div class="menu">📋 <b>今日菜色</b><span class="src">�
 ${H.moeGal(x.mp)}${x.ph.length ? `<div class="realbox"><div class="sec">📷 家代現場實拍 <span class="src">由當天試菜的家長代表拍攝（${x.ph.length} 張）</span></div>${H.gal(x.ph, "real")}</div>` : ""}
 ${x.reps.length ? `<div class="sec">✏️ 代表試菜紀錄</div>` + x.reps.map(r => `<div class="rep"><strong>${H.E(r.c)}</strong><ul>${r.l.map(l => `<li>${H.E(l)}</li>`).join("")}</ul></div>`).join("") : ""}
 ${x.n.map(n => `<div class="bub"><div class="av">🥗</div><div class="tx"><b>校方／營養師回應</b><br>${H.E(n)}</div></div>`).join("")}</section>`;
-// 議題卡：摘要列（燈號、分類、日期、核心問題、最新回覆）＋展開後的時間軸、Q&A、佐證
+// 議題卡（v4.0）：分類圖示、處理燈號、年級、發布單位、最新進度；展開看完整時間軸、Q&A、佐證
+H.latestTl = q => { const tl = [...(q.tl || [])].filter(x => x.t).sort((a, b) => (a.d || "").localeCompare(b.d || "")); return tl[tl.length - 1] || null; };
 H.latest = q => q.a || ([...(q.tl || [])].reverse().find(x => x.k == "說明" || x.k == "改善") || {}).t || "";
-H.tags = q => (q.tags || []).map(c => `<span class="tag">${H.CAT_ICON[c] || "📌"} ${H.E(c)}</span>`).join("");
+H.tags = q => (q.tags || []).map(c => `<span class="tag" style="--c:${H.CAT_COLOR[c] || "#8a869a"}">${H.CAT_ICON[c] || "📌"} ${H.E(c)}</span>`).join("");
+H.gradeBadges = gs => (gs || []).map(g => `<span class="gb">${H.E(H.GN[g] || g)}</span>`).join("");
+H.unitBadges = us => (us || []).map(u => `<span class="ub" title="${H.E(u)}">${H.UNIT_ICON[u] || "📌"}<i>${H.E(u)}</i></span>`).join("");
 H.br = s => H.E(s).replace(/\n/g, "<br>");
-H.tlHtml = (tl, major) => { if (!tl || !tl.length) return "";
-  const item = x => `<li class="k-${H.E(x.k)}"><span class="tld">${x.d ? H.md(x.d) : ""}</span>${major ? "" : `<b>${H.E(H.TLN[x.k] || x.k)}</b>　`}${H.br(x.t)}</li>`;
-  if (!major) return `<div class="sec">🕒 處理時間軸</div><ol class="tl">${tl.map(item).join("")}</ol>`;
+const tlItem = (x, major) => `<li class="k-${H.E(x.k)}"><span class="tld">${x.d ? H.md(x.d) : ""}</span>${x.u ? `<span class="tu">${H.UNIT_ICON[x.u] || ""} ${H.E(x.u)}</span>` : ""}${major ? "" : `<b class="tk">${H.E(H.TLN[x.k] || x.k)}</b>`}<div class="tt">${H.br(x.t)}</div></li>`;
+H.tlHtml = (tl, major) => { if (!tl || !tl.length) return ""; tl = [...tl].sort((a, b) => (a.d || "").localeCompare(b.d || ""));
+  if (!major) return `<div class="sec">🕒 處理經過</div><ol class="tl">${tl.map(x => tlItem(x)).join("")}</ol>`;
   return `<div class="sec">🕒 事件時間軸</div>` + H.TL.map(([k, n], i) => { const xs = tl.filter(x => x.k == k); if (!xs.length && i > 3) return "";
-    return `<div class="stage"><div class="sh">${i < 4 ? `<i>${i + 1}</i>` : "•"} ${H.E(n)}</div>${xs.length ? `<ol class="tl">${xs.map(item).join("")}</ol>` : `<p class="mu">尚待更新</p>`}</div>`; }).join(""); };
-H.qasHtml = qs => qs && qs.length ? `<div class="sec">❓ 常見問題整理</div><dl class="qas">${qs.map(x => `<dt>Q：${H.E(x.q)}</dt><dd>A：${x.a ? H.br(x.a) : '<span class="mu">尚待校方回覆</span>'}</dd>`).join("")}</dl>` : "";
-H.evHtml = ev => ev && ev.length ? `<div class="sec">📎 佐證資料與檢驗紀錄 <span class="src">（${ev.length} 件，已去識別化）</span></div><div class="gal ev">${ev.map(x => `<a href="${H.E(H.big(x.u))}"><img src="${H.E(H.thumb(x.u))}" alt="${H.E(x.c || "佐證照片")}" loading="lazy" decoding="async" referrerpolicy="no-referrer">${x.c ? `<span class="cap">${H.E(x.c)}</span>` : ""}</a>`).join("")}</div>` : "";
-H.qaCard = (q, open) => { const last = H.latest(q);
-  return `<details class="qi ${H.stKey(q.s)}${q.major ? " major" : ""}"${q.id ? ` id="i-${H.E(q.id)}"` : ""}${open ? " open" : ""}><summary><div class="qh">${H.chip(q.s)}${q.major ? '<span class="chip hot">📣 重大事件</span>' : ""}${H.tags(q)}<span class="d">${H.md(q.d)}${q.up && q.up > q.d ? `・更新 ${H.md(q.up)}` : ""}</span></div>
-<b class="qt">${H.E(q.t)}</b>${q.q ? `<p class="qs">${H.E(q.q)}</p>` : ""}${last ? `<p class="ql">💬 <b>最新回覆</b>　${H.E(last)}</p>` : q.s == "追蹤中" ? `<p class="ql mu">⏳ 已轉達學校，尚待回覆</p>` : ""}<span class="more">看完整內容 ▾</span></summary>
-<div class="qb">${q.q ? `<div class="ask">✏️ <b>問題描述</b>　${H.br(q.q)}</div>` : ""}${H.tlHtml(q.tl, q.major)}${H.qasHtml(q.qas)}
-${q.a ? `<div class="bub"><div class="av">🥗</div><div class="tx"><b>營養師／學校回覆</b><br>${H.br(q.a)}</div></div>` : ""}${H.evHtml(q.ev || (q.ph || []).map(u => ({ u, c: "" })))}</div></details>`; };
+    return `<div class="stage${xs.length ? "" : " empty"}"><div class="sh">${i < 4 ? `<i>${i + 1}</i>` : "•"} ${H.E(n)}</div>${xs.length ? `<ol class="tl">${xs.map(x => tlItem(x, 1)).join("")}</ol>` : `<p class="mu">尚待更新</p>`}</div>`; }).join(""); };
+H.qasHtml = qs => qs && qs.length ? `<div class="sec">❓ 家長最關心的問題</div><dl class="qas">${qs.map(x => `<dt>Q　${H.E(x.q)}</dt><dd>${x.a ? H.br(x.a) : '<span class="mu">尚待校方回覆</span>'}</dd>`).join("")}</dl>` : "";
+H.evHtml = ev => ev && ev.length ? `<div class="sec">📎 佐證資料 <span class="src">（${ev.length} 件，已去識別化）</span></div><div class="gal ev">${ev.map(x => `<a href="${H.E(H.big(x.u))}"><img src="${H.E(H.thumb(x.u))}" alt="${H.E(x.c || "佐證照片")}" loading="lazy" decoding="async" referrerpolicy="no-referrer">${x.c ? `<span class="cap">${H.E(x.c)}</span>` : ""}</a>`).join("")}</div>` : "";
+H.ST_TXT = { wait: "⏳ 追蹤中", ok: "✅ 已回覆", done: "🏁 已改善／結案" };
+H.qaCard = (q, open) => { const k = H.stKey(q.s), c0 = (q.tags || [])[0], col = H.CAT_COLOR[c0] || "#8a869a", lt = H.latestTl(q), up = q.up && q.up > q.d ? q.up : (lt && lt.d > q.d ? lt.d : "");
+  const last = lt && (!q.a || (lt.k != "提報" && lt.d >= (q.up || "").slice(0, 10))) ? { u: lt.u || "", t: lt.t, d: lt.d } : q.a ? { u: (q.units || []).find(u => u == "營養師" || u == "學校") || "", t: q.a } : null;
+  return `<details class="qi st-${k}${q.major ? " major" : ""}" style="--c:${col}"${q.id ? ` id="i-${H.E(q.id)}"` : ""}${open ? " open" : ""}><summary>
+<div class="qtop"><span class="qicon" aria-hidden="true">${H.CAT_ICON[c0] || "💬"}</span><div class="qmain">
+<div class="qmeta"><span class="stp ${k}">${H.ST_TXT[k]}</span>${q.major ? '<span class="stp hot">📣 重大事件</span>' : ""}<span class="d">${H.md(q.d)}${up ? `・<b>${H.ago(up)}更新</b>` : ""}</span></div>
+<b class="qt">${H.E(q.t)}</b><div class="qbad">${H.tags(q)}${H.gradeBadges(q.grades)}${H.unitBadges(q.units)}</div></div></div>
+${q.q ? `<p class="qs">${H.E(q.q)}</p>` : ""}${last ? `<div class="ql"><span class="la">${H.UNIT_ICON[last.u] || "💬"}</span><div><b>${last.u ? H.E(last.u) : "最新進度"}</b>${last.d ? `<small>${H.md(last.d)}</small>` : ""}<p>${H.E(last.t)}</p></div></div>` : k == "wait" ? `<div class="ql wait"><span class="la">⏳</span><div><b>已轉達學校</b><p>尚待回覆，家長會持續追蹤中</p></div></div>` : ""}
+<span class="more">展開完整經過</span></summary>
+<div class="qb">${q.q ? `<div class="ask">✏️ <b>問題描述</b><br>${H.br(q.q)}</div>` : ""}${H.tlHtml(q.tl, q.major)}${H.qasHtml(q.qas)}
+${q.a ? `<div class="bub"><div class="av">🥗</div><div class="tx"><b>營養師／學校回覆</b><br>${H.br(q.a)}</div></div>` : ""}${H.evHtml(q.ev || (q.ph || []).map(u => ({ u, c: "" })))}
+${q.id ? `<button type="button" class="share" data-share="${H.E(q.id)}">🔗 複製這則的連結</button>` : ""}</div></details>`; };
 
 })();

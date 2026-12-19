@@ -168,6 +168,30 @@ LC.issues = (msgs, opts) => { const o = opts || {}, hide = new Set([...(o.names 
     const top = match[0] && match[0].s >= .18 ? match[0] : null;
     return { d: c.d, title: title((LC.brief([base.text], hide) || LC.unname(base.text, hide)).replace(/^(?:當日|前一日)的?/, "")), summary, reply, tags: LC.cats(c.msgs.map(m => m.text).join("\n")), status: reply ? "已回覆" : "追蹤中", match, act: top ? top.id : "new", raw: c.msgs.map(m => ({ d: m.d, t: m.t, who: m.who, text: m.text, reply: LC.isReply(m.text) || REPLY_WHO.test(m.who || "") })) }; });
 };
+// ---- 幹部公告（家代群）→ 議題：整則保留內容，只去掉人名、表情、問候；自動判斷標題、類別、時間軸類型、單位 ----
+// opts：{ names, issues, who:[只整理這些人], gradesOf(text), unitsOf(text) }
+const ANN_KIND = [["說明", /回覆|說明|表示|聲明|答覆|公告/], ["改善", /改善|調整|加強|更換|改為|改成|已修正|預防/], ["查核", /稽查|查核|訪廠|檢驗|送驗|抽驗|複查|留樣/], ["通報", /發現|反映|通報|發生|疑似|事件/]];
+const ANN_SAY = [["營養師", /營養師[^，。\n]{0,6}(?:回覆|說明|表示|答覆)|^營養師[:：]/], ["學校", /(?:學校|校方|學務處|校長|主任)[^，。\n]{0,6}(?:回覆|說明|表示|答覆|公告)|^學校[:：]/], ["廠商", /(?:廠商|業者)[^，。\n]{0,6}(?:回覆|說明|表示|聲明)/], ["教育局", /教育局[^，。\n]{0,6}(?:回覆|說明|表示|函|公告)/], ["衛生局", /衛生局[^，。\n]{0,6}(?:稽查|複查|說明|公告)/]];
+const annTitle = t => { const ls = t.split("\n").map(x => x.trim()).filter(Boolean); let s = "";
+  const br = t.match(/[【\[]\s*([^】\]]{2,30})\s*[】\]]/); if (br && !/^(?:公告|重要|轉知|更新|通知|提醒|分享|午餐)$/.test(br[1].trim())) s = br[1];
+  if (!s) s = (ls.find(x => x.replace(/[【】\[\]📢📣‼️❗️⚠️🔔]/gu, "").trim().length >= 4) || ls[0] || "");
+  const say = s.match(/^[^：:]{0,10}(?:回覆|說明|表示|公告|更新|結論)\s*[:：]\s*(.{4,})/); if (say) s = say[1];   // 「營養師回覆：明天改為…」→ 用冒號後面的內容
+  s = s.replace(/[【】\[\]]/g, " ").replace(/[\p{Extended_Pictographic}\u{FE0F}]/gu, "").replace(/^\s*(?:公告|重要|轉知|更新|通知|提醒|午餐(?:議題)?(?:進度)?)\s*[:：|｜]?\s*/, "").replace(/[，。！？!?：:].*$/, "").trim();
+  return s.slice(0, 30) || "（請填標題）"; };
+LC.announce = (msgs, opts) => { const o = opts || {}, who = o.who && o.who.length ? new Set(o.who) : null, hide = [...(o.names || []), ...msgs.map(m => m.who).filter(Boolean)];
+  const use = msgs.filter(m => m.text && (!who || who.has(m.who)) && !LC.isChat(m.text)), posts = [];
+  const mins = t => t ? +t.slice(0, 2) * 60 + +t.slice(3, 5) : -99;
+  use.forEach(m => { const p = posts[posts.length - 1];   // 同一人、同一天、15 分鐘內連發 → 視為同一則公告
+    if (p && p.who == m.who && p.d == m.d && m.t && p.t && mins(m.t) - mins(p.t) <= 15) { p.raw.push(m); p.t = m.t; } else posts.push({ d: m.d, t: m.t, who: m.who, raw: [m] }); });
+  const iss = (o.issues || []).map(i => ({ i, g: grams(i["標題"] + " " + i["標題"] + " " + i["摘要"]) }));
+  return posts.map(p => { const all = p.raw.map(m => m.text).join("\n");
+    const text = all.split("\n").map(l => LC.unname(l, hide).replace(/\s+$/, "")).filter((l, i, a) => l.trim() && !(i == 0 && POLITE.test(l.trim().replace(/[，,！!～~。]+$/, "")))).map(l => l.replace(LEAD, "")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    const k = (ANN_KIND.find(([, re]) => re.test(all)) || ["進度"])[0], say = (ANN_SAY.find(([, re]) => re.test(all)) || [])[0];
+    const units = [...new Set(["家長會", ...(o.unitsOf ? o.unitsOf(all) : [])])], g = grams(all);
+    const match = iss.map(x => ({ id: x.i.ID, title: x.i["標題"], s: LC.sim(g, x.g) - (p.d && x.i["日期"] && days(p.d, x.i["日期"]) > 60 ? .15 : 0) })).filter(x => x.s >= .12).sort((a, b) => b.s - a.s).slice(0, 5);
+    return { d: p.d, title: annTitle(LC.unname(all, hide)), text, k, u: say || "家長會", tags: LC.cats(all), grades: o.gradesOf ? o.gradesOf(all) : [], units,
+      prog: k == "說明" ? "已回覆" : "已轉達", match, act: match[0] && match[0].s >= .18 ? match[0].id : "new", raw: p.raw.map(m => ({ t: m.t, who: m.who, text: m.text })) }; }); };
+LC.senders = msgs => { const c = {}; msgs.forEach(m => { if (m.who && m.text) c[m.who] = (c[m.who] || 0) + 1; }); return Object.entries(c).sort((a, b) => b[1] - a[1]); };
 // 更新既有議題：把新的內容接在後面（已有的句子不重複）
 LC.merge = (old, add) => { old = String(old || "").trim(); add = String(add || "").trim(); if (!add) return old; if (!old) return add;
   const fresh = add.split("\n").filter(l => l.trim() && !old.includes(l.trim())); return fresh.length ? old + "\n" + fresh.join("\n") : old; };

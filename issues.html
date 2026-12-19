@@ -1,17 +1,27 @@
 <!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>議題追蹤與校方回覆・東門國小家長會營養午餐</title>
-<link rel="preconnect" href="https://drive.google.com"><link rel="stylesheet" href="css/style.css?v=3.9.0">
-</head><body>
+<title>午餐議題追蹤站・東門國小家長會</title>
+<meta name="description" content="東門國小家長會整理的營養午餐議題：家長反映、學校與營養師回覆、改善進度。">
+<link rel="preconnect" href="https://drive.google.com"><link rel="stylesheet" href="css/style.css?v=4.0.0">
+</head><body class="ipage">
 <div class="ban"><img src="img/banner.jpg" fetchpriority="high" alt="115東門國小學生家長會"></div>
 <div class="w"><div class="nav"><a href="index.html">🍱 試菜紀錄</a><a href="week.html">📄 週報</a></div>
-<h1>💬 議題追蹤與校方回覆 <small>家長反映・查核經過・改善進度</small></h1>
-<p class="mu">家長會把家長與家長代表反映的午餐問題整理成議題，轉達學校與營養師並持續追蹤。可以用關鍵字、分類、處理狀態與日期交叉查詢過往討論與校方回應。</p>
+<header class="ihero"><div class="ih-art" aria-hidden="true">🍱<span>🔎</span></div>
+<p class="eyebrow">東門家長會・午餐議題追蹤站</p>
+<h1>每一個反映，<br>家長會都在追蹤</h1>
+<p class="ih-sub">家長與家長代表反映的午餐問題，家長會整理後轉達學校、營養師與廠商，處理經過與回覆都在這裡。</p>
+<div class="ih-stats" id="stats"></div><p class="ih-up" id="upd"></p></header>
+<div class="sbar" id="sbar"><label class="sfield"><span aria-hidden="true">🔍</span><input type="search" id="fq" placeholder="搜尋：魚排、溫度、過敏…" enterkeyhint="search" autocomplete="off"></label><button type="button" id="fbtn" class="fbtn" aria-haspopup="dialog">🎛️ 篩選<b id="fn" hidden></b></button></div>
+<div class="catrow" id="cats" role="group" aria-label="議題類別"></div>
+<div class="actf" id="actf"></div>
 <div id="feat"></div>
-<div class="flt" id="flt"></div>
-<div class="cnt" id="cnt"></div><div class="qa" id="list"><div class="empty">💬 資料載入中…</div></div>
-<p class="foot">議題內容由家長會去識別化整理，不公開反映者姓名與班級；校方與營養師回覆以正式說明為準。佐證照片已遮蔽個資。</p>
+<div class="cnt" id="cnt"></div><div class="qa" id="list"><div class="empty">🍱 資料載入中…</div></div>
+<p class="foot">議題內容由家長會去識別化整理，不公開反映者姓名與班級；學校、營養師與廠商的回覆以正式說明為準。佐證照片已遮蔽個資。<br>有午餐問題想反映？請透過班上的家長代表告訴家長會。</p>
 </div>
-<script src="js/config.js?v=3.9.0"></script><script src="js/common.js?v=3.9.0"></script><script src="js/issues.js?v=3.9.0"></script>
+<div class="sheet" id="sheet" hidden><div class="sh-bg" data-close></div><div class="sh-box" role="dialog" aria-modal="true" aria-labelledby="sh-t">
+<div class="sh-h"><b id="sh-t">🎛️ 篩選議題</b><button type="button" class="sh-x" data-close aria-label="關閉">✕</button></div><div class="sh-b" id="fpanel"></div>
+<div class="sh-f"><button type="button" class="sh-clr" id="fclr">全部清除</button><button type="button" class="sh-go" data-close id="fgo">顯示結果</button></div></div></div>
+<div id="toast2" class="toast2" role="status"></div>
+<script src="js/config.js?v=4.0.0"></script><script src="js/common.js?v=4.0.0"></script><script src="js/issues.js?v=4.0.0"></script>
 </body></html>

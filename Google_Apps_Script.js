@@ -3,17 +3,19 @@
 // 部署：部署 → 管理部署作業 → 鉛筆圖示 → 版本選「新版本」→ 部署（網址不變）。KEY 沿用原本的指令碼屬性。
 // 試算表「不要」發布到網路，也不要分享給別人；所有資料只由這支程式讀寫。
 
-const VERSION = '3.9';
+const VERSION = '4.0';
 const TZ = 'Asia/Taipei';
 const PHOTO_FOLDER = '東門試菜照片';
 const WINDOW_DAYS = 2;   // 家代可在輪值日當天起、往後 2 天內補填
 const S_REC = '紀錄', S_ISS = '議題', S_SCH = '班表', S_ROS = '家代名冊', S_MENU = '菜單';
 const REC_COLS = ['ID', '日期', '姓名', '班級', '年級', '填報時間', '試菜內容', '照片連結', '狀態', '審核備註', '審核時間', '來源', '菜單圖片', '使用平台照片', '使用平台菜單', '代班'];
-const ISS_COLS = ['ID', '日期', '標題', '摘要', '回覆', '狀態', '照片連結', '公開', '建立時間', '更新時間', '分類', '進度', '時間軸', '問答', '佐證', '置頂', '重大', '合併至', '來源', '提報人', '班級', '原始提報', '處理說明'];
+const ISS_COLS = ['ID', '日期', '標題', '摘要', '回覆', '狀態', '照片連結', '公開', '建立時間', '更新時間', '分類', '進度', '時間軸', '問答', '佐證', '置頂', '重大', '合併至', '來源', '提報人', '班級', '原始提報', '處理說明', '年級', '單位'];
 // 議題：內部「進度」五段 → 前台只看到三種狀態燈號
 const PROG = ['待查證', '已轉達', '已回覆', '持續追蹤', '結案'];
 const CATS = ['食安與衛生', '菜色與份量', '溫度與供餐時間', '特殊飲食／過敏', '制度與流程', '其他'];
 const TL_KINDS = ['通報', '查核', '說明', '改善', '進度', '提報'];
+const UNITS = ['家長會', '學校', '營養師', '廠商', '教育局', '衛生局', '其他'];   // 發布／說明單位
+const GRADES = ['1', '2', '3', '4', '5', '6', '幼', '全校'];   // 影響年級
 const REPORT_PER_DAY = 5;   // 每位家代每天最多提報幾則
 const SCH_COLS = ['日期', '姓名', '班級'];
 const ROS_COLS = ['姓名', '班級', '年級', 'Token', '啟用', '建立時間'];
@@ -194,7 +196,7 @@ function publicData_() {
   // 只輸出公開、沒有被合併的議題；不含提報人、班級、來源、內部進度
   const q = rows_(tbl_(S_ISS, ISS_COLS)).filter(function (r) { return r['公開'] !== '否' && !r['合併至'] && progOf_(r) !== '待查證'; }).map(function (r) {
     return { 'ID': r['ID'], '日期': ds_(r['日期']), '標題': r['標題'], '反映摘要': r['摘要'], '營養師回覆': r['回覆'], '狀態': pubSt_(progOf_(r)), '照片連結': r['照片連結'],
-      '分類': r['分類'], '時間軸': r['時間軸'], '問答': r['問答'], '佐證': JSON.stringify(jsonOf_(r['佐證'], []).filter(function (x) { return !x.h; }).map(function (x) { return { u: x.u, c: x.c || '' }; })), '置頂': r['置頂'], '重大': r['重大'], '更新時間': String(r['更新時間'] || '').slice(0, 10) };
+      '分類': r['分類'], '時間軸': r['時間軸'], '問答': r['問答'], '佐證': JSON.stringify(jsonOf_(r['佐證'], []).filter(function (x) { return !x.h; }).map(function (x) { return { u: x.u, c: x.c || '' }; })), '置頂': r['置頂'], '重大': r['重大'], '年級': r['年級'], '單位': r['單位'], '更新時間': String(r['更新時間'] || '').slice(0, 10) };
   });
   return { status: 'success', version: VERSION, l: l, q: q };
 }
@@ -362,9 +364,10 @@ function progOf_(r) {   // 舊資料沒有「進度」：依舊的狀態推算
   return r['狀態'] === '追蹤中' ? '已轉達' : r['狀態'] === '已結案' ? '結案' : r['狀態'] ? '已回覆' : '待查證';
 }
 function pubSt_(p) { return p === '結案' ? '已結案' : p === '已回覆' ? '已回覆' : '追蹤中'; }
-function cleanTl_(a) { return (a || []).slice(0, 60).map(function (x) { return { d: ds_(x.d || ''), k: TL_KINDS.indexOf(x.k) >= 0 ? x.k : '進度', t: String(x.t || '').slice(0, 3000) }; }).filter(function (x) { return x.t.trim(); })
+function cleanTl_(a) { return (a || []).slice(0, 60).map(function (x) { const o = { d: ds_(x.d || ''), k: TL_KINDS.indexOf(x.k) >= 0 ? x.k : '進度', t: String(x.t || '').slice(0, 3000) }; if (UNITS.indexOf(x.u) >= 0) o.u = x.u; return o; }).filter(function (x) { return x.t.trim(); })
   .sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; }); }
 function cleanQa_(a) { return (a || []).slice(0, 40).map(function (x) { return { q: String(x.q || '').slice(0, 500), a: String(x.a || '').slice(0, 3000) }; }).filter(function (x) { return x.q.trim(); }); }
+function cleanList_(a, ok) { const v = (Array.isArray(a) ? a : String(a || '').split(',')).map(function (x) { return String(x).trim(); }).filter(function (x, i, z) { return ok.indexOf(x) >= 0 && z.indexOf(x) === i; }); return v.indexOf('全校') >= 0 && ok === GRADES ? '全校' : v.join(','); }
 function cleanCats_(a) { return (Array.isArray(a) ? a : String(a || '').split(',')).map(function (x) { return String(x).trim(); }).filter(function (x) { return CATS.indexOf(x) >= 0; }).join(','); }
 // 存議題：只更新有傳的欄位。photos（base64）＋caption → 佐證；removePhotos 會從照片連結與佐證都移除
 function issueSave_(b) {
@@ -380,6 +383,8 @@ function issueSave_(b) {
   if (b.qa != null) o['問答'] = JSON.stringify(cleanQa_(b.qa));
   if (b.pin != null) o['置頂'] = b.pin ? '是' : '';
   if (b.major != null) o['重大'] = b.major ? '是' : '';
+  if (b.grades != null) o['年級'] = cleanList_(b.grades, GRADES);
+  if (b.units != null) o['單位'] = cleanList_(b.units, UNITS);
   if (b.note != null) o['處理說明'] = String(b.note).slice(0, 500);   // 給提報家代看的說明（不公開）
   // 進度：新版傳 prog；舊版只傳 status（auto＝有回覆就是已回覆）
   let prog = PROG.indexOf(b.prog) >= 0 ? b.prog : null;
@@ -400,7 +405,7 @@ function issueBatch_(b) {   // LINE 對話分析後勾選的議題：一次新�
   let added = 0, updated = 0;
   (b.items || []).forEach(function (x) {
     if (!x || (!x.id && !x.title)) return;
-    const r = issueSave_({ id: x.id || undefined, date: x.date, title: x.title, summary: x.summary, reply: x.reply, status: x.status, prog: x.prog, public: x.public, tags: x.tags, tl: x.tl, source: x.id ? undefined : 'LINE匯入' });
+    const r = issueSave_({ id: x.id || undefined, date: x.date, title: x.title, summary: x.summary, reply: x.reply, status: x.status, prog: x.prog, public: x.public, tags: x.tags, tl: x.tl, grades: x.grades, units: x.units, source: x.id ? undefined : (x.source === '幹部公告' ? '幹部公告' : 'LINE匯入') });
     if (r.status === 'success') { if (x.id) updated++; else added++; }
   });
   return { status: 'success', added: added, updated: updated };

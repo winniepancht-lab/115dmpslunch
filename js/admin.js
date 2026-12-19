@@ -40,7 +40,7 @@ const weekdays = (from, to) => { const o = []; for (let d = from; d && to && d <
 let tt; const toast = (t, er) => { const e = $("toast"); e.textContent = t; e.className = er ? "er" : ""; e.style.display = "block"; clearTimeout(tt); tt = setTimeout(() => e.style.display = "none", 3800); };
 const run = async (fn, ok, btn) => { if (btn) btn.disabled = true; try { const r = await fn(); if (ok) toast(typeof ok == "function" ? ok(r) : ok); return r === undefined ? true : r; }
   catch (e) { toast("⚠️ " + (e.message == "Failed to fetch" ? "連線失敗，請先確認是否已送出，避免重複" : e.message), 1); return null; } finally { if (btn) btn.disabled = false; } };
-const FRONT = "3.9", verWarn = () => S.version == FRONT ? "" : `<div class="warn">⚠️ 後端 Apps Script 是 ${E(S.version)} 版，網頁是 ${FRONT} 版，部分功能會異常。請貼上最新的 Google_Apps_Script.js 並部署為「新版本」。</div>`;
+const FRONT = "4.0", verWarn = () => S.version == FRONT ? "" : `<div class="warn">⚠️ 後端 Apps Script 是 ${E(S.version)} 版，網頁是 ${FRONT} 版，部分功能會異常。請貼上最新的 Google_Apps_Script.js 並部署為「新版本」。</div>`;
 const reload = async () => { S = await api("state"); if (!S.records) throw new Error("Apps Script 還不是 v3 版：請貼上新的 Google_Apps_Script.js 並部署為「新版本」"); render(); };
 const gradeOf = c => (String(c || "").match(/[1-6]/) || [""])[0], GN = { 1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六" };
 const ck = c => { const m = String(c || "").split("/")[0].match(/(\d)(\d{2})([A-Za-z]?)/); return m ? [+m[1], +m[2], m[3]] : [9, 99, ""]; };
@@ -85,7 +85,7 @@ $("rl").onclick = () => run(reload, "已更新為最新資料", $("rl"));
 const TABS = [["pend", "📥 待審核"], ["add", "✍️ 試菜補登"], ["iss", "💬 議題管理"], ["rec", "🔍 試菜紀錄"], ["sch", "🗓️ 排班與名冊"], ["day", "📅 每日輪值"], ["stat", "📊 試菜統計"], ["set", "⚙️ QR 與設定"]];
 const TAB_HINT = { pend: "家代送來、還沒確認的東西都在這裡：試菜紀錄（核可後上線）與議題提報（確認後移到「議題管理」）。",
   add: "幹部代為登錄試菜：單筆補登、貼 LINE 對話批次補登、只補照片；也可以標記「代班」。",
-  iss: "已確認的議題：時間軸、校方回覆、佐證照片、公開與否、合併；也可以貼 LINE 對話整理成候選議題。",
+  iss: "在家代群發過的公告或回覆，貼上就能一鍵發布；也可以編輯議題的時間軸、回覆、年級、發布單位、佐證照片與公開與否。",
   rec: "查詢所有試菜紀錄，修改文字與照片、上下架、刪除，或改「代班」。",
   sch: "月曆排班（新增、移除、改日期、調換、代班）、Excel 匯入、家代名冊維護。",
   day: "逐日看每位輪值家代有沒有填、狀態如何，點姓名看他的紀錄。",
@@ -317,8 +317,9 @@ let ib = jso(localStorage.getItem("dmpa_ib2"), []), ibTxt = "", ef = null;
 const saveIb = () => { try { localStorage.setItem("dmpa_ib2", JSON.stringify(ib)); } catch (e) {} };
 const isf = { q: "", p: "", cat: "", pub: "", src: "", merged: false }, selIss = new Set();
 const ibo = { trial: true, day: false };
-const EF_NEW = () => ({ id: "", date: S.today, title: "", summary: "", reply: "", prog: "已轉達", pub: false, tags: [], pin: false, major: false, tl: [], qa: [], ev: [], add: [], cap: "", ok: false });
-const efFrom = r => ({ id: r.ID, date: r["日期"], title: r["標題"], summary: r["摘要"], reply: r["回覆"], prog: progOf(r), pub: r["公開"] != "否", tags: tagsOf(r), pin: r["置頂"] == "是", major: r["重大"] == "是",
+const EF_NEW = () => ({ id: "", date: S.today, title: "", summary: "", reply: "", prog: "已轉達", pub: false, tags: [], grades: [], units: ["家長會"], pin: false, major: false, tl: [], qa: [], ev: [], add: [], cap: "", ok: false });
+const listOf = v => String(v || "").split(",").filter(Boolean);
+const efFrom = r => ({ grades: listOf(r["年級"]), units: listOf(r["單位"]), id: r.ID, date: r["日期"], title: r["標題"], summary: r["摘要"], reply: r["回覆"], prog: progOf(r), pub: r["公開"] != "否", tags: tagsOf(r), pin: r["置頂"] == "是", major: r["重大"] == "是",
   tl: jso(r["時間軸"], []), qa: jso(r["問答"], []), ev: [...String(r["照片連結"] || "").split(",").filter(Boolean).map(u => ({ raw: u, u: H.photo(u), c: "", old: 1 })), ...jso(r["佐證"], []).map(x => ({ raw: x.u, u: H.photo(x.u), c: x.c || "", h: !!x.h, f: x.f || "" }))],
   add: [], cap: "", ok: false, note: r["處理說明"] || "", src: r["來源"] || "", who: r["提報人"] || "", cls: r["班級"] || "", up: r["更新時間"] || "" });
 const issList = () => { const q = isf.q.trim();
@@ -327,7 +328,12 @@ const issList = () => { const q = isf.q.trim();
 const pIss = () => { const L = issList(), cnt = p => S.issues.filter(i => !i["合併至"] && progOf(i) == p).length, rep = S.issues.filter(i => !i["合併至"] && progOf(i) == "待查證" && i["來源"] == "家代提報").length;
   const mains = S.issues.filter(i => !i["合併至"]).sort((a, b) => a["日期"] < b["日期"] ? 1 : -1);
   return `<div id="issw"><div class="st"><div data-qp="待查證" style="cursor:pointer"><b>${cnt("待查證")}</b>📝 待查證${rep ? `（家代提報 ${rep}）` : ""}</div><div data-qp="已轉達" style="cursor:pointer"><b>${cnt("已轉達") + cnt("持續追蹤")}</b>📨 已轉達／追蹤</div><div data-qp="已回覆" style="cursor:pointer"><b>${cnt("已回覆")}</b>💬 已回覆</div><div data-qp="結案" style="cursor:pointer"><b>${cnt("結案")}</b>🏁 結案</div><div><b>${S.issues.filter(isLive).length}</b>🌐 前台公開中</div></div>
-${fold("iss-line", `📥 LINE 對話議題萃取（候選清單${ib.length ? ` ${ib.length} 則` : ""}）`, `<p class="mini">貼上 LINE 對話或上傳匯出的 .txt。系統只挑出<b>具體的問題、建議與校方／營養師回覆</b>，略過純情緒、閒聊與附和；把同一件事的訊息分在一起，並比對既有議題。結果先放在下方<b>候選清單</b>（存在這台裝置，重新整理也不會不見），勾選確認、合併重複的之後才入庫。新增的議題一律是「草稿／待查證、不公開」。</p>
+<section class="f ann" id="ann"><h2>📢 貼上家代群公告，一鍵發布</h2>
+<p class="mini">在 LINE 家代群發過的<b>公告、會議結論、學校／營養師回覆、進度更新</b>，長按訊息 →「複製」後貼到這裡（可以一次貼好幾則，或上傳匯出的對話 .txt）。系統會整理成標題、類別、年級、發布單位，並找出相關的既有議題，確認後按「發布」就會出現在<a href="issues.html" target="_blank">議題追蹤站</a>。人名、表情、問候語會自動拿掉。</p>
+<textarea id="an-t" placeholder="例如：\n【12/11 臨時午供會結論】\n1. 12月仍由新北食品供餐…\n\n或：營養師回覆：明天的魚排改為雞腿排…">${E(anTxt)}</textarea>
+<div class="row"><div style="flex:none"><button type="button" class="g" id="an-paste">📋 從剪貼簿貼上</button></div><div><input type="file" id="an-f" accept=".txt,text/plain" aria-label="上傳 LINE 匯出檔"></div><div style="flex:none"><button type="button" id="an-go">✨ 自動整理</button></div></div>
+<div id="an-who"></div><div id="an-out"></div></section>
+${fold("iss-line", `📥 家長討論分析（挑出問題與回覆）（候選清單${ib.length ? ` ${ib.length} 則` : ""}）`, `<p class="mini">貼上 LINE 對話或上傳匯出的 .txt。系統只挑出<b>具體的問題、建議與校方／營養師回覆</b>，略過純情緒、閒聊與附和；把同一件事的訊息分在一起，並比對既有議題。結果先放在下方<b>候選清單</b>（存在這台裝置，重新整理也不會不見），勾選確認、合併重複的之後才入庫。新增的議題一律是「草稿／待查證、不公開」。</p>
 <textarea id="ib-t" placeholder="貼上 LINE 對話…">${E(ibTxt)}</textarea><div class="mini">或選匯出檔：<input type="file" id="ib-f" accept=".txt,text/plain"></div>
 <div class="row"><div><label>只分析這段日期（選填）</label><input type="date" id="ib-from"></div><div><label>到</label><input type="date" id="ib-to"></div></div>
 <label style="font-weight:400"><input type="checkbox" id="ib-trial" ${ibo.trial ? "checked" : ""}> 略過試菜心得</label><label style="font-weight:400"><input type="checkbox" id="ib-day" ${ibo.day ? "checked" : ""}> 同一天的討論視為同一事件（適合 12/9 這類單一事件、整天都在討論的情況）</label>
@@ -337,7 +343,7 @@ ${fold("iss-line", `📥 LINE 對話議題萃取（候選清單${ib.length ? ` $
 <div class="row"><div><select data-isf="p"><option value="">全部進度</option>${PROG.map(([k, v]) => `<option value="${k}" ${isf.p == k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
 <div><select data-isf="cat"><option value="">全部分類</option>${H.CATS.map(c => `<option ${isf.cat == c ? "selected" : ""}>${c}</option>`).join("")}</select></div>
 <div><select data-isf="pub"><option value="">公開／未公開</option><option value="on" ${isf.pub == "on" ? "selected" : ""}>🌐 前台顯示中</option><option value="off" ${isf.pub == "off" ? "selected" : ""}>🙈 前台沒有顯示</option></select></div>
-<div><select data-isf="src"><option value="">全部來源</option>${["家代提報", "LINE匯入", "幹部"].map(s => `<option ${isf.src == s ? "selected" : ""}>${s}</option>`).join("")}</select></div></div>
+<div><select data-isf="src"><option value="">全部來源</option>${["家代提報", "幹部公告", "LINE匯入", "幹部"].map(s => `<option ${isf.src == s ? "selected" : ""}>${s}</option>`).join("")}</select></div></div>
 ${pendIss().length && !isf.p ? `<p class="mini">📥 另有 ${pendIss().length} 則家代提報還沒確認，在「待審核」處理（或上方選「草稿／待查證」查看）。</p>` : ""}<label style="font-weight:400"><input type="checkbox" data-isf="merged" ${isf.merged ? "checked" : ""}> 也顯示已合併到其他議題的子項</label><p class="mini">顯示 ${L.length} 則。勾選多則可一起合併、公開或改進度。</p>
 <div class="bulk"><span>已選 <b>${selIss.size}</b> 則</span><select id="is-into"><option value="">合併到主議題…</option>${mains.map(i => `<option value="${i.ID}">${md(i["日期"])} ${E(i["標題"])}</option>`).join("")}</select><button class="g" data-isb="merge" ${selIss.size ? "" : "disabled"}>🔗 合併</button>
 <button class="g" data-isb="pub" ${selIss.size ? "" : "disabled"}>🌐 公開</button><button class="g" data-isb="hide" ${selIss.size ? "" : "disabled"}>🙈 不公開</button><select id="is-prog"><option value="">改進度…</option>${PROG.map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select><button class="g" data-isb="prog" ${selIss.size ? "" : "disabled"}>套用</button>${selIss.size ? '<button class="g" data-isb="none">清除勾選</button>' : ""}</div></section>
@@ -354,6 +360,8 @@ function efHtml() { const e = ef, ks = e.id ? kidsOf(e.id) : [];
   return `<section class="f" id="iss-form"><h2>${e.id ? "✏️ 編輯議題" : "➕ 新增議題"}</h2>${e.src == "家代提報" ? `<p class="mini">來源：家代提報（${E(e.cls)} ${E(e.who)}，只有後台看得到）</p>` : ""}
 <div class="row"><div><label>發生／立案日期</label><input type="date" data-ef="date" value="${e.date}"></div><div style="flex:2"><label>標題</label><input data-ef="title" value="${E(e.title)}" placeholder="例如：12/9 雞肉未熟食安事件"></div></div>
 <label>議題分類</label><div class="chks">${H.CATS.map(c => `<label><input type="checkbox" data-eft="${c}" ${e.tags.includes(c) ? "checked" : ""}> ${H.CAT_ICON[c]} ${c}</label>`).join("")}</div>
+<label>影響年級 <span class="mini">（可複選；不確定就留空，前台會從內容推測）</span></label><div class="chks">${H.GRADES.map(([g, n]) => `<label><input type="checkbox" data-efg="${g}" ${e.grades.includes(g) ? "checked" : ""}> ${n}</label>`).join("")}</div>
+<label>發布／說明單位 <span class="mini">（這則議題有哪些單位發布或說明過；時間軸每一筆也可以標單位）</span></label><div class="chks">${H.UNITS.map(u => `<label><input type="checkbox" data-efu="${u}" ${e.units.includes(u) ? "checked" : ""}> ${H.UNIT_ICON[u]} ${u}</label>`).join("")}</div>
 <label>核心問題摘要 <span class="mini">（前台卡片顯示；中性描述事實，不寫姓名、班級）</span></label><textarea data-ef="summary">${E(e.summary)}</textarea>
 <label>最新回覆摘要 <span class="mini">（營養師／學校；沒有回覆就留空）</span></label><textarea data-ef="reply">${E(e.reply)}</textarea>
 ${e.src == "家代提報" || ks.length ? `<label>給提報家代的說明 <span class="mini">（只有提報的家代在自己的頁面看得到，不公開）</span></label><input data-ef="note" value="${E(e.note || "")}" placeholder="例如：已轉達營養師，下週菜單會調整">` : ""}
@@ -361,7 +369,7 @@ ${e.src == "家代提報" || ks.length ? `<label>給提報家代的說明 <span 
 <div><label>前台</label><label class="sw"><input type="checkbox" data-ef="pub" ${e.pub ? "checked" : ""}> 🌐 公開顯示</label><label class="sw"><input type="checkbox" data-ef="pin" ${e.pin ? "checked" : ""}> 📌 置頂精選</label><label class="sw"><input type="checkbox" data-ef="major" ${e.major ? "checked" : ""}> 📣 重大事件（時間軸分四階段）</label></div></div>
 <button class="g" data-efa="tpl">📣 套用重大事件範本（四階段時間軸＋常見 Q&A）</button>
 <h3>🕒 時間軸 <span class="mini">（依日期自動排序；內容空白的不會儲存）</span></h3>
-${e.tl.map((x, i) => `<div class="tlr" data-i="${i}"><div class="row"><div style="max-width:170px"><input type="date" data-tl="d" value="${x.d || ""}"></div><div><select data-tl="k">${H.TL.map(([k, n]) => `<option value="${k}" ${x.k == k ? "selected" : ""}>${n}</option>`).join("")}</select></div><div style="flex:none"><button class="g r" data-efa="tldel" data-i="${i}">刪除</button></div></div><textarea data-tl="t" placeholder="${E({ 通報: "例如：12/9 午餐後，二年級數班反映雞肉中心未熟，導師通報學務處…", 查核: "例如：當日下午營養師至廠商廚房查核，食材留樣已送驗…", 說明: "例如：校方於 12/10 發函說明…", 改善: "例如：廠商調整中心溫度量測 SOP，每批次記錄…" }[x.k] || "")}">${E(x.t)}</textarea></div>`).join("")}
+${e.tl.map((x, i) => `<div class="tlr" data-i="${i}"><div class="row"><div style="max-width:170px"><input type="date" data-tl="d" value="${x.d || ""}"></div><div style="max-width:120px"><select data-tl="u"><option value="">（單位）</option>${H.UNITS.map(u => `<option ${x.u == u ? "selected" : ""}>${u}</option>`).join("")}</select></div><div><select data-tl="k">${H.TL.map(([k, n]) => `<option value="${k}" ${x.k == k ? "selected" : ""}>${n}</option>`).join("")}</select></div><div style="flex:none"><button class="g r" data-efa="tldel" data-i="${i}">刪除</button></div></div><textarea data-tl="t" placeholder="${E({ 通報: "例如：12/9 午餐後，二年級數班反映雞肉中心未熟，導師通報學務處…", 查核: "例如：當日下午營養師至廠商廚房查核，食材留樣已送驗…", 說明: "例如：校方於 12/10 發函說明…", 改善: "例如：廠商調整中心溫度量測 SOP，每批次記錄…" }[x.k] || "")}">${E(x.t)}</textarea></div>`).join("")}
 <button class="g" data-efa="tladd">＋ 新增一筆時間軸</button>
 <h3>❓ Q&A 彙整 <span class="mini">（整理家長最關心的問題，中性、去識別化）</span></h3>
 ${e.qa.map((x, i) => `<div class="tlr" data-i="${i}"><div class="row"><div><input data-qa="q" value="${E(x.q)}" placeholder="問題"></div><div style="flex:none"><button class="g r" data-efa="qadel" data-i="${i}">刪除</button></div></div><textarea data-qa="a" placeholder="回答（沒有回答時，前台顯示「尚待校方回覆」）">${E(x.a)}</textarea></div>`).join("")}
@@ -374,12 +382,12 @@ ${e.add.length ? `<div class="th">${e.add.map(p => `<img src="${p.u}" alt="">`).
 ${ks.length ? `<p class="mini">🔗 已併入 ${ks.length} 則：${ks.map(k => E(k["標題"])).join("、")}（內容已加入時間軸）</p>` : ""}
 ${e.id && (!e.pub || e.prog == "待查證") ? `<button data-efa="savepub">✅ 儲存並核可公開</button>` : ""}<button ${e.id && (!e.pub || e.prog == "待查證") ? 'class="g"' : ""} data-efa="save">💾 儲存</button><button class="g" data-efa="prev">👀 預覽前台卡片</button><button class="g" data-efa="cancel">取消</button><div id="ef-prev"></div></section>`; }
 const drawEf = () => { const b = $("ef-box"); if (b) b.innerHTML = ef ? efHtml() : `<button data-efa="new">➕ 新增議題</button>`; };
-const efQ = () => ({ id: ef.id, d: ef.date, t: ef.title || "（標題）", q: ef.summary, a: ef.reply, s: pubSt(ef.prog), tags: ef.tags, tl: ef.tl.filter(x => x.t.trim()).sort((a, b) => (a.d || "").localeCompare(b.d || "")), qas: ef.qa.filter(x => x.q.trim()), major: ef.major, pin: ef.pin,
+const efQ = () => ({ grades: ef.grades.length ? ef.grades : H.gradesOf([ef.title, ef.summary].join("\n")), units: [...new Set([...ef.units, ...ef.tl.map(x => x.u).filter(Boolean)])], id: ef.id, d: ef.date, t: ef.title || "（標題）", q: ef.summary, a: ef.reply, s: pubSt(ef.prog), tags: ef.tags, tl: ef.tl.filter(x => x.t.trim()).sort((a, b) => (a.d || "").localeCompare(b.d || "")), qas: ef.qa.filter(x => x.q.trim()), major: ef.major, pin: ef.pin,
   ev: [...ef.ev.filter(x => !x.rm && !x.h), ...ef.add.map(p => ({ u: p.u, c: ef.cap }))], up: S.today });
 async function efSave(btn) { const e = ef; if (!e.title.trim()) return toast("請填標題", 1);
   if ((e.add.length || e.pub && e.ev.some(x => x.f && !x.h && !x.rm)) && !e.ok) return toast("請先確認照片沒有人臉、名牌等個資，並勾選確認（或把家代照片設為不公開）", 1);
   if (e.pub && e.prog == "待查證" && !confirm("進度還是「待查證」，前台不會顯示。仍要儲存嗎？")) return;
-  run(async () => { const r = await api("issue_save", { id: e.id || undefined, date: e.date, title: e.title.trim(), summary: e.summary.trim(), reply: e.reply.trim(), prog: e.prog, public: e.pub, tags: e.tags, pin: e.pin, major: e.major, tl: e.tl, qa: e.qa,
+  run(async () => { const r = await api("issue_save", { id: e.id || undefined, date: e.date, title: e.title.trim(), summary: e.summary.trim(), reply: e.reply.trim(), prog: e.prog, public: e.pub, tags: e.tags, grades: e.grades, units: e.units, pin: e.pin, major: e.major, tl: e.tl, qa: e.qa,
       photos: e.add.map(p => p.b64), caption: e.cap.trim(), note: (e.note || "").trim(), removePhotos: e.ev.filter(x => x.rm).map(x => x.raw), captions: e.ev.filter(x => !x.rm).map(x => ({ u: x.raw, c: x.c, h: !!x.h })) });
     ef = null; await reload(); return r; }, "✅ 已儲存", btn); }
 function efAct(t) { const a = t.dataset.efa, i = +t.dataset.i;
@@ -388,7 +396,7 @@ function efAct(t) { const a = t.dataset.efa, i = +t.dataset.i;
   if (a == "save") return efSave(t);
   if (a == "savepub") { ef.pub = true; if (ef.prog == "待查證") ef.prog = "已轉達"; return efSave(t); }
   if (a == "prev") { $("ef-prev").innerHTML = `<p class="mini">前台卡片預覽（點開看完整內容）：</p><div class="qa">${H.qaCard(efQ(), true)}</div>`; return; }
-  if (a == "tladd") ef.tl.push({ d: S.today, k: ef.major ? "進度" : "進度", t: "" });
+  if (a == "tladd") ef.tl.push({ d: S.today, k: "進度", u: "家長會", t: "" });
   if (a == "tldel") ef.tl.splice(i, 1);
   if (a == "qaadd") ef.qa.push({ q: "", a: "" });
   if (a == "qadel") ef.qa.splice(i, 1);
@@ -427,8 +435,49 @@ function ibGo(btn) { const news = [], acc = {};
   const items = [...news, ...Object.values(acc)]; if (!items.length) return toast("沒有可入庫的議題（新增的要有標題）", 1);
   if (!confirm(`新增 ${news.length} 則草稿、更新 ${Object.keys(acc).length} 則既有議題？`)) return;
   run(async () => { const r = await api("issue_batch", { items }); ib = ib.filter(x => !x.on); saveIb(); ibTxt = ""; await reload(); return r; }, r => `✅ 已新增 ${r.added} 則草稿、更新 ${r.updated} 則議題`, btn); }
+// ---- 幹部公告 → 議題（候選存在這台裝置）----
+let an = jso(localStorage.getItem("dmpa_an"), []), anTxt = "", anWho = null;
+const saveAn = () => { try { localStorage.setItem("dmpa_an", JSON.stringify(an)); } catch (e) {} };
+function anParse() { const msgs = LC.parse($("an-t").value, S.today), snd = LC.senders(msgs);
+  if (anWho == null) { const me = snd.filter(([w]) => /會長|幹部|委員|秘書|家長會|午餐/.test(w)).map(([w]) => w); anWho = me.length ? me : snd.length ? [snd[0][0]] : []; }
+  $("an-who").innerHTML = snd.length > 1 ? `<div class="whos"><span class="mini">只整理這些人發的訊息：</span>${snd.map(([w, n]) => `<label><input type="checkbox" data-anw="${E(w)}" ${anWho.includes(w) ? "checked" : ""}> ${E(w)} <small>${n}</small></label>`).join("")}</div>` : "";
+  const add = LC.announce(msgs, { names: S.roster.map(r => r["姓名"]), issues: S.issues.filter(i => !i["合併至"] && progOf(i) != "待查證"), who: snd.length > 1 ? anWho : null, gradesOf: H.gradesOf, unitsOf: H.unitsOf })
+    .map(x => Object.assign(x, { d: x.d || S.today, on: true, pub: true }));
+  an = add; saveAn(); drawAn(); toast(add.length ? `整理出 ${add.length} 則，請確認後發布` : "沒有找到可以發布的內容", !add.length); }
+function drawAn() { const o = $("an-out"); if (!o) return; saveAn(); if (!an.length) { o.innerHTML = ""; return; }
+  const all = S.issues.filter(i => !i["合併至"]).sort((a, b) => a["日期"] < b["日期"] ? 1 : -1), on = an.filter(x => x.on);
+  o.innerHTML = an.map((x, i) => { const up = x.act != "new" && S.issues.find(s => s.ID == x.act), ids = new Set(x.match.map(m => m.id));
+    return `<div class="card2 anc ${x.on ? "" : "skip"}" data-ai="${i}"><div class="row"><div style="flex:none"><label style="margin:0"><input type="checkbox" data-an="on" ${x.on ? "checked" : ""}> 發布</label></div>
+<div><select data-an="act"><option value="new" ${x.act == "new" ? "selected" : ""}>➕ 新增一則議題</option>${x.match.map(m => `<option value="${m.id}" ${x.act == m.id ? "selected" : ""}>🔄 更新進度：${E(m.title)}（相似 ${Math.round(m.s * 100)}%）</option>`).join("")}<optgroup label="更新其他既有議題">${all.filter(s => !ids.has(s.ID)).map(s => `<option value="${s.ID}" ${x.act == s.ID ? "selected" : ""}>${md(s["日期"])} ${E(s["標題"])}</option>`).join("")}</optgroup></select></div>
+<div style="max-width:160px"><input type="date" data-an="d" value="${x.d}"></div></div>
+${up ? `<p class="mini">會加到「<b>${E(up["標題"])}</b>」的處理經過${x.k == "說明" ? "，並更新「最新回覆」" : ""}。</p>` : `<label>標題</label><input data-an="title" value="${E(x.title)}">`}
+<label>內容 <span class="mini">（已拿掉人名、表情、問候；可再修改）</span></label><textarea data-an="text" rows="4">${E(x.text)}</textarea>
+<div class="row"><div><label>這是</label><select data-an="k">${H.TL.map(([k, n]) => `<option value="${k}" ${x.k == k ? "selected" : ""}>${k}：${n.replace(/（.*$/, "")}</option>`).join("")}</select></div>
+<div><label>誰說的／發布單位</label><select data-an="u">${H.UNITS.map(u => `<option ${x.u == u ? "selected" : ""}>${u}</option>`).join("")}</select></div>
+<div><label>處理進度</label><select data-an="prog">${up ? '<option value="keep">維持原進度</option>' : ""}${PROG.filter(([k]) => k != "待查證").map(([k, v]) => `<option value="${k}" ${x.prog == k ? "selected" : ""}>${v}</option>`).join("")}</select></div></div>
+<label>類別</label><div class="chks">${H.CATS.map(c => `<label><input type="checkbox" data-anc="${c}" ${x.tags.includes(c) ? "checked" : ""}> ${H.CAT_ICON[c]} ${c}</label>`).join("")}</div>
+<label>年級</label><div class="chks">${H.GRADES.map(([g, n]) => `<label><input type="checkbox" data-ang="${g}" ${x.grades.includes(g) ? "checked" : ""}> ${n}</label>`).join("")}</div>
+${up && isLive(up) ? '<p class="mini">🌐 這則議題已公開，更新會直接出現在議題追蹤站。</p>' : `<label class="sw"><input type="checkbox" data-an="pub" ${x.pub ? "checked" : ""}> 🌐 ${up ? "同時把這則議題公開" : "發布到議題追蹤站（取消勾選＝先存成不公開草稿）"}</label>`}
+<details><summary class="mini">原始訊息 ${x.raw.length} 則（含姓名，只供核對，不會存檔）</summary><pre>${x.raw.map(m => `${m.t || ""} ${E(m.who)}：${E(m.text)}`).join("\n")}</pre></details></div>`; }).join("")
+  + `<div class="bulk"><button data-ana="go" ${on.length ? "" : "disabled"}>🚀 發布勾選的 ${on.length} 則</button><button class="g" data-ana="prev" ${on.length ? "" : "disabled"}>👀 預覽</button><button class="g r" data-ana="clear">清空</button></div><div id="an-prev"></div>`; }
+const anItems = () => an.filter(x => x.on).map(x => { const up = x.act != "new" && S.issues.find(s => s.ID == x.act), tl = { d: x.d, k: x.k, u: x.u, t: x.text.trim() };
+  if (!up) return { date: x.d, title: x.title.trim(), summary: x.text.trim(), reply: x.k == "說明" && x.u != "家長會" ? x.text.trim() : "", prog: x.prog == "keep" ? "已轉達" : x.prog, public: x.pub, tags: x.tags, grades: x.grades, units: [...new Set(["家長會", x.u])], tl: x.k == "說明" && x.u != "家長會" ? [tl] : [], source: "幹部公告" };
+  return Object.assign({ id: up.ID, tl: [...jso(up["時間軸"], []), tl], tags: [...new Set([...tagsOf(up), ...x.tags])], grades: [...new Set([...listOf(up["年級"]), ...x.grades])], units: [...new Set([...listOf(up["單位"]), "家長會", x.u])] },
+    x.k == "說明" && x.u != "家長會" ? { reply: x.text.trim() } : {}, x.prog != "keep" ? { prog: x.prog } : {}, !isLive(up) && x.pub ? { public: true } : {}); });
+function anAct(t) { const a = t.dataset.ana;
+  if (a == "clear") { if (!confirm("清空整理結果？")) return; an = []; return drawAn(); }
+  if (a == "prev") { $("an-prev").innerHTML = `<p class="mini">發布後在議題追蹤站的樣子：</p><div class="qa">${an.filter(x => x.on).map(x => { const up = x.act != "new" && S.issues.find(s => s.ID == x.act), it = anItems()[an.filter(y => y.on).indexOf(x)];
+      const tl = (it.tl || []).filter(y => y.t), base = up || {}; return H.qaCard({ id: "", d: x.d, t: up ? base["標題"] : it.title, q: up ? base["摘要"] : it.summary, a: it.reply != null ? it.reply : base["回覆"] || "", s: pubSt(it.prog || progOf(base)), tags: it.tags, grades: it.grades, units: it.units, tl, qas: [], ev: [] }, true); }).join("")}</div>`; return; }
+  if (a == "go") { const items = anItems(), bad = items.filter(x => !x.id && !x.title); if (bad.length) return toast("新增的議題要有標題", 1);
+    if (!confirm(`發布 ${items.length} 則？\n請再確認內容沒有學生或家長的姓名、班級。`)) return;
+    run(async () => { const r = await api("issue_batch", { items }); an = an.filter(x => !x.on); saveAn(); anTxt = ""; await reload(); return r; }, r => `🚀 已新增 ${r.added} 則、更新 ${r.updated} 則`, t); } }
 // ---- 綁定（議題分頁自己的事件）----
 function bindIss() { const w = $("issw");
+  $("an-t").oninput = e => { anTxt = e.target.value; anWho = null; };
+  $("an-paste").onclick = async () => { try { const t = await navigator.clipboard.readText(); if (!t.trim()) return toast("剪貼簿是空的", 1); $("an-t").value = anTxt = t; anWho = null; anParse(); } catch (e) { toast("這個瀏覽器不允許直接讀剪貼簿，請長按輸入框貼上", 1); } };
+  $("an-f").onchange = e => run(async () => { const f = e.target.files[0]; if (!f) return; anTxt = $("an-t").value = await readTxt(f); anWho = null; anParse(); });
+  $("an-go").onclick = () => { if (!$("an-t").value.trim()) return toast("請先貼上訊息", 1); anParse(); };
+  drawAn();
   $("ib-t").oninput = e => ibTxt = e.target.value;
   $("ib-trial").onchange = e => ibo.trial = e.target.checked; $("ib-day").onchange = e => ibo.day = e.target.checked;
   $("ib-f").onchange = e => run(async () => { const f = e.target.files[0]; if (!f) return; ibTxt = $("ib-t").value = await readTxt(f); $("ib-parse").click(); });
@@ -437,6 +486,7 @@ function bindIss() { const w = $("issw");
     ib = ib.concat(add); toast(add.length ? `找到 ${add.length} 則，已加入候選清單` : "沒有找到具體的問題或回覆", !add.length); drawIb(); };
   drawIb();
   w.addEventListener("click", e => { const t = e.target;
+    if (t.closest("[data-ana]")) return anAct(t.closest("[data-ana]"));
     if (t.closest("[data-efa]")) return efAct(t.closest("[data-efa]"));
     if (t.dataset.iba) return ibAct(t);
     const qp = t.closest("[data-qp]"); if (qp) { isf.p = isf.p == qp.dataset.qp ? "" : qp.dataset.qp; return render(); }
@@ -459,6 +509,15 @@ function bindIss() { const w = $("issw");
         return run(async () => { const r = await api("issue_merge", { into, ids: sub }); selIss.clear(); await reload(); return r; }, r => `✅ 已合併 ${r.count} 則`, t); }
       const o = b == "prog" ? { prog: $("is-prog").value } : { public: b == "pub" }; if (b == "prog" && !o.prog) return toast("請選擇進度", 1);
       return run(async () => { for (const id of ids) await api("issue_save", Object.assign({ id }, o)); selIss.clear(); await reload(); }, `✅ 已更新 ${ids.length} 則`, t); } });
+  w.addEventListener("input", e => { const ac = e.target.closest("[data-ai]"); if (ac && e.target.dataset.an && e.target.type != "checkbox" && e.target.tagName != "SELECT") { an[+ac.dataset.ai][e.target.dataset.an] = e.target.value; saveAn(); } });
+  w.addEventListener("change", e => { const t = e.target, ac = t.closest("[data-ai]");
+    if (t.dataset.anw != null) { anWho = t.checked ? [...(anWho || []), t.dataset.anw] : (anWho || []).filter(x => x != t.dataset.anw); return anParse(); }
+    if (!ac) return; const x = an[+ac.dataset.ai];
+    if (t.dataset.an == "on" || t.dataset.an == "pub") x[t.dataset.an] = t.checked; else if (t.dataset.an && t.tagName == "SELECT") x[t.dataset.an] = t.value; else if (t.dataset.an == "d") x.d = t.value;
+    if (t.dataset.anc) x.tags = t.checked ? [...x.tags, t.dataset.anc] : x.tags.filter(c => c != t.dataset.anc);
+    if (t.dataset.ang) x.grades = t.checked ? [...x.grades, t.dataset.ang] : x.grades.filter(c => c != t.dataset.ang);
+    if (t.dataset.an == "act" && t.value != "new") x.prog = "keep"; else if (t.dataset.an == "act") x.prog = x.k == "說明" ? "已回覆" : "已轉達";
+    saveAn(); if (["on", "act"].includes(t.dataset.an)) drawAn(); });
   w.addEventListener("input", e => { const t = e.target, c = t.closest(".card2"), i = c && c.dataset.i != null ? +c.dataset.i : null, r = t.closest(".tlr"), ri = r ? +r.dataset.i : null;
     if (t.id == "is-q") { isf.q = t.value; later(() => keep("is-q")); }
     if (t.dataset.ef && ef && t.type != "checkbox" && t.tagName != "SELECT") ef[t.dataset.ef] = t.value;
@@ -470,6 +529,8 @@ function bindIss() { const w = $("issw");
     if (t.dataset.isel) { t.checked ? selIss.add(t.dataset.isel) : selIss.delete(t.dataset.isel); return render(); }
     if (t.dataset.ipg) { const p = t.value; return run(async () => { await api("issue_save", { id: t.dataset.ipg, prog: p }); await reload(); }, `進度改為「${PL[p]}」`); }
     if (ef && t.dataset.ef && (t.type == "checkbox" || t.tagName == "SELECT")) { ef[t.dataset.ef] = t.type == "checkbox" ? t.checked : t.value; if (t.dataset.ef != "ok") drawEf(); }
+    if (ef && t.dataset.efg) { const g = t.dataset.efg; ef.grades = t.checked ? (g == "全校" ? ["全校"] : [...ef.grades.filter(x => x != "全校"), g]) : ef.grades.filter(x => x != g); return drawEf(); }
+    if (ef && t.dataset.efu) ef.units = t.checked ? [...ef.units, t.dataset.efu] : ef.units.filter(x => x != t.dataset.efu);
     if (ef && t.dataset.eft) { ef.tags = t.checked ? [...ef.tags, t.dataset.eft] : ef.tags.filter(x => x != t.dataset.eft); }
     if (ef && t.dataset.tl == "k") drawEf();
     if (ef && t.dataset.evr != null) ef.ev[+t.dataset.evr].rm = t.checked;
