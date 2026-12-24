@@ -8,13 +8,19 @@ const SKIP = new Set(["試菜人員", "家長：", "家長:", "家長", "行政�
 const { clsOf, clsHit, isKG } = LC;   // 班級規則（含附幼班名）統一放在 linechat.js
 function toIso(v) { if (typeof v == "number" && v > 40000 && v < 60000) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10);
   const m = String(v == null ? "" : v).match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/); return m ? `${m[1]}-${("0" + m[2]).slice(-2)}-${("0" + m[3]).slice(-2)}` : ""; }
-function parseRS(sheets, rosterAoa) {
-  const roster = []; rosterAoa.forEach(r => { const c = String(r[2] || "").trim(), n = String(r[3] || "").trim(); if ((/^[1-6]\d{2}[A-Za-z]?$/.test(c) || isKG(c)) && n) roster.push({ name: n, cls: c }); });
-  const names = new Set(roster.map(x => x.name)), schedule = [], seen = new Set(), miss = new Set();
-  sheets.forEach(sh => { let cur = ""; sh.forEach(r => { const d = toIso(r[0]); if (d) cur = d; if (!cur) return;
+// 日期旁邊的「星期一」對不上時（例如 1 月那張表年份還寫舊的一年），改用前後一年中星期對得上的那個日期
+const WKC = "日一二三四五六";
+function wkFix(d, w) { const m = String(w == null ? "" : w).match(/[星期週周]\s*([日一二三四五六天])/); if (!d || !m) return d; const want = WKC.indexOf(m[1] == "天" ? "日" : m[1]);
+  const wd = x => new Date(x + "T12:00:00Z").getUTCDay(); if (wd(d) == want) return d;
+  for (const dy of [1, -1]) { const x = (+d.slice(0, 4) + dy) + d.slice(4); if (wd(x) == want) return x; } return d; }
+// 名冊檔可以不給（一學期通常只有一版）：沒給時用系統裡現有的名冊比對姓名
+function parseRS(sheets, rosterAoa, known) {
+  const roster = []; (rosterAoa || []).forEach(r => { const c = String(r[2] || "").trim(), n = String(r[3] || "").trim(); if ((/^[1-6]\d{2}[A-Za-z]?$/.test(c) || isKG(c)) && n) roster.push({ name: n, cls: c }); });
+  const names = new Set([...roster.map(x => x.name), ...(known || [])]), schedule = [], seen = new Set(), miss = new Set(), fixed = new Set();
+  sheets.forEach(sh => { let cur = ""; sh.forEach(r => { let d = toIso(r[0]); if (d) { const f = wkFix(d, r[1]); if (f != d) { fixed.add(d + "→" + f); d = f; } cur = d; } if (!cur) return;
     for (let i = 2; i < r.length; i++) { const n = String(r[i] == null ? "" : r[i]).trim(); if (!n || SKIP.has(n) || /[：:]$/.test(n)) continue;
       if (names.has(n)) { const k = cur + n; if (!seen.has(k)) { seen.add(k); schedule.push({ date: cur, name: n }); } } else miss.add(n); } }); });
-  return { roster, schedule, missing: [...miss] }; }
+  return { roster, schedule, missing: [...miss], fixed: [...fixed] }; }
 // 已完成名單：每行含日期＋姓名（或班級），回傳 [{d,name,c,raw}]
 function parseDone(text, roster, schedule, today) {
   const names = [...new Set(roster.map(r => r["姓名"]))].sort((a, b) => b.length - a.length), out = [], q2 = n => String(n).padStart(2, "0");
@@ -604,8 +610,8 @@ ${fold("sch-tools", "🔁 調換・代班・文字匯入・匯出", `<label>兩�
 <div class="row"><div><select id="se-mode"><option value="add">追加到當天（保留原本的人）</option><option value="replace">取代當天名單</option></select></div><div style="flex:none"><button class="g" data-act="stxt">加入（儲存前可再檢查）</button></div></div>
 <label>清空一段期間</label><div class="row"><div><input type="date" id="se-cf"></div><div><input type="date" id="se-ct"></div><div style="flex:none"><button class="g r" data-act="sclr">清空</button></div></div>
 <button class="g" data-act="scsv">⬇️ 匯出班表 CSV</button>`)}
-${fold("rs", "📥 用 Excel 匯入輪值班表與家代名冊", `<p class="mini">選擇「輪值表.xlsx」與「家長代表名冊.xlsx」。檔案只在你的裝置解析，姓名只存進私有試算表。重新匯入會保留每位家代原本的個人連結。</p>
-<label>輪值表</label><input type="file" id="xs" accept=".xlsx,.xls"><label>家長代表名冊</label><input type="file" id="xr" accept=".xlsx,.xls">
+${fold("rs", "📥 用 Excel 匯入輪值班表（名冊選填）", `<p class="mini">每個月拿到新的「輪值表.xlsx」，選檔後勾要匯入的月份就好；系統用現有的家代名冊比對姓名，行政代表會自動略過。<b>家長代表名冊一學期一版</b>，新學期或名冊有異動時再一起選。檔案只在你的裝置解析，姓名只存進私有試算表；重新匯入會保留每位家代原本的個人連結。</p>
+<label>輪值表</label><input type="file" id="xs" accept=".xlsx,.xls"><div id="xmon"></div><label>家長代表名冊 <span class="mini">（選填：新學期或名冊有異動時才需要）</span></label><input type="file" id="xr" accept=".xlsx,.xls">
 <label>班表匯入方式</label><select id="xmode"><option value="range">只取代檔案涵蓋的日期區間（其他日期保留）</option><option value="all">整份取代</option><option value="add">只追加（不刪除既有）</option><option value="none">只更新名冊，不動班表</option></select><button id="xgo">解析並匯入</button>`)}
 ${fold("roster", `👪 家代名冊維護（${S.roster.length} 位）`, `<div class="row"><div><label>姓名</label><input id="ro-n"></div><div><label>班級 <span class="mini">（兩個孩子用 / 分隔，如 206/412）</span></label><input id="ro-c" placeholder="206"></div><div style="flex:none;align-self:flex-end"><button data-act="roadd">＋ 新增家代</button></div></div>
 <div class="row" style="margin-top:8px"><div><input id="ro-q" placeholder="搜尋姓名／班級" value="${E(ro.q)}"></div></div>
@@ -614,12 +620,24 @@ ${fold("roster", `👪 家代名冊維護（${S.roster.length} 位）`, `<div cl
 <p class="mini">改班級或姓名後按「儲存」：班表與該家代的試菜紀錄會一起更新。刪除家代會一併移除他的班表，試菜紀錄保留。</p>`)}`; }
 function bindSch() {
   $("se-mon").onchange = e => { if (e.target.value) { se.mon = e.target.value; render(); } };
-  $("xgo").onclick = () => run(async () => { if (!$("xs").files[0] || !$("xr").files[0]) throw new Error("請選擇輪值表與名冊兩個檔案"); await xlsxLib();
-    const aoa = async f => { const wb = XLSX.read(await f.arrayBuffer(), { type: "array" }); return wb.SheetNames.map(n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true })); };
-    const res = parseRS(await aoa($("xs").files[0]), (await aoa($("xr").files[0]))[0]), mode = $("xmode").value; if (!res.schedule.length && mode != "none") throw new Error("沒有解析到任何輪值，請確認檔案格式");
-    const ds = res.schedule.map(x => x.date).sort(), how = { all: "整份取代舊班表", range: `取代 ${ds[0] ? md(ds[0]) : ""}～${ds.length ? md(ds[ds.length - 1]) : ""} 的班表`, add: "追加到現有班表", none: "只更新名冊" }[mode];
+  const aoa = async f => { await xlsxLib(); const wb = XLSX.read(await f.arrayBuffer(), { type: "array" }); return wb.SheetNames.map(n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true })); };
+  const known = () => S.roster.map(r => r["姓名"]);
+  // 選了輪值表 → 列出檔案裡有哪些月份，預設只勾這個月和之後（過去月份在系統裡可能已經手動調整過，不要被舊檔蓋掉）
+  $("xs").onchange = () => run(async () => { const f = $("xs").files[0], box = $("xmon"); if (!f) return box.innerHTML = "";
+    const res = parseRS(await aoa(f), [], known()), by = {}; res.schedule.forEach(x => { const m = x.date.slice(0, 7); by[m] = (by[m] || 0) + 1; });
+    const ms = Object.keys(by).sort(), now = S.today.slice(0, 7), from = ms.some(m => m > now) ? ms.find(m => m > now) : now;   // 有下個月以後的就只勾那些；沒有才勾這個月
+    box.innerHTML = ms.length ? `<label>要匯入的月份</label><div class="opts">${ms.map(m => `<label style="display:inline-block;margin-right:12px"><input type="checkbox" data-xm="${m}" ${m >= from ? "checked" : ""}> ${+m.slice(0, 4) - 1911}年${+m.slice(5)}月（${by[m]} 筆）</label>`).join("")}</div>
+${res.fixed.length ? `<p class="mini er">⚠️ 檔案裡有 ${res.fixed.length} 個日期的年份和「星期幾」對不上（例如 ${E(res.fixed[0].replace("→", " 應該是 "))}），已自動改成星期對得上的日期；建議也把原始 Excel 改正。</p>` : ""}
+<p class="mini">預設只勾還沒開始的月份：已經開始或過去的月份，系統裡的班表可能已經手動調換、代班過，重新匯入會蓋掉；確定要重匯再勾。</p>
+${res.missing.length ? `<details><summary class="mini">${res.missing.length} 個名字不在名冊，會略過（多為行政代表；如果有新家代，請先到下方名冊新增）</summary><p class="mini">${res.missing.map(E).join("、")}</p></details>` : ""}` : '<p class="mini er">這個檔案沒有找到任何家代輪值，請確認是輪值表，或先匯入家代名冊。</p>'; });
+  $("xgo").onclick = () => run(async () => { const mode = $("xmode").value; if (!$("xs").files[0] && mode != "none") throw new Error("請選擇輪值表"); if (mode == "none" && !$("xr").files[0]) throw new Error("只更新名冊時，請選擇家長代表名冊");
+    const sel = [...document.querySelectorAll("[data-xm]:checked")].map(x => x.dataset.xm), rosA = $("xr").files[0] ? (await aoa($("xr").files[0]))[0] : null;
+    const res = parseRS($("xs").files[0] ? await aoa($("xs").files[0]) : [], rosA, rosA ? [] : known());
+    if (document.querySelector("[data-xm]")) res.schedule = res.schedule.filter(x => sel.includes(x.date.slice(0, 7)));
+    if (!res.schedule.length && mode != "none") throw new Error(document.querySelector("[data-xm]") ? "請至少勾一個要匯入的月份" : "沒有解析到任何輪值，請確認檔案格式");
+    const ds = res.schedule.map(x => x.date).sort(), how = { all: "整份取代舊班表（其他月份的班表會全部刪掉）", range: `取代 ${ds[0] ? md(ds[0]) : ""}～${ds.length ? md(ds[ds.length - 1]) : ""} 的班表`, add: "追加到現有班表", none: "只更新名冊" }[mode];
     if (Object.keys(se.pend).length && !confirm("班表還有未儲存的手動變更，匯入後會被放棄。要繼續嗎？")) return null;
-    if (!confirm(`解析到家代 ${new Set(res.roster.map(x => x.name)).size} 位、${new Set(ds).size} 天共 ${res.schedule.length} 筆輪值（${res.missing.length} 個名字不在名冊，多為行政代表，會略過）。\n要${how}嗎？`)) return null;
+    if (!confirm(`${rosA ? `名冊：家代 ${new Set(res.roster.map(x => x.name)).size} 位。\n` : "名冊：沿用系統現有名冊。\n"}班表：${new Set(ds).size} 天共 ${res.schedule.length} 筆輪值（${res.missing.length} 個名字不在名冊，多為行政代表，會略過${res.missing.length && !rosA ? "；如果有新家代，請先在下方名冊新增" : ""}）。${res.fixed.length ? `\n已自動更正 ${res.fixed.length} 個年份寫錯的日期。` : ""}\n要${how}嗎？`)) return null;
     const r = await api("rs_import", { roster: res.roster, schedule: res.schedule, schMode: mode }); se.pend = {}; await reload(); return r; }, r => r ? `✅ 新增 ${r.added} 位、更新 ${r.updated} 位，班表共 ${r.schedule} 筆` : "", $("xgo")); }
 // 文字 → [{d,names}]：日期＋姓名，或日期＋班級（依名冊找人）
 function schFromText(txt) { const rows = parseDone(txt, S.roster, [], S.today), out = {}, bad = [];
