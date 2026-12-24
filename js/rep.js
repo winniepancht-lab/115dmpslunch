@@ -1,7 +1,7 @@
 (() => {
 const C = window.CONFIG, { $, E, md, wd } = H, tok = new URLSearchParams(location.search).get("t") || "";
 const MAXPH = 6;
-let info = null, pics = [];
+let info = null, pics = [], drop = {};
 const post = async p => { const r = await fetch(C.GAS_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(p) }); return r.json(); };
 const ST = { "待審": '<span class="chip wait">⏳ 待幹部審核</span>', "已發布": '<span class="chip ok">✅ 已上線</span>', "退回": '<span class="chip in">↩ 請修改後再送出</span>', "僅記錄": '<span class="chip ok">✅ 已完成</span>' };
 const SRC = s => s && s != "家代填報" ? `<span class="mini">（${E(s)}）</span>` : "";
@@ -12,6 +12,9 @@ async function load() {
   draw();
 }
 function draw() {
+  // 重畫前先記住打到一半的內容：送出試菜時，提報區寫到一半的字不會不見；反過來也一樣
+  const keepV = {}; ["tx", "rti", "rt", "rd", "rc"].forEach(k => { if ($(k)) keepV[k] = $(k).value; });
+  const keepK = $("d") ? $("d").value : "", keepTpl = $("tx") ? $("tx").dataset.tpl || "" : "";
   info.open.forEach(o => o.k = o.d); const subs = (info.subs || []).map((x, i) => ({ k: "s" + i, d: x.d, sub: { c: x.c, n: x.n }, cand: 1, text: "" }));
   const ed = [...info.open.filter(o => !o.locked), ...subs], done = info.open.filter(o => o.locked);
   $("app").innerHTML = `<p class="hello">${E(info.name)} 家長代表，您好 👋<br><span class="mu">今天是 ${md(info.today)}（${wd(info.today)}）</span></p>
@@ -31,6 +34,9 @@ ${reportHtml()}
 ${info.history.length ? `<section class="f"><h2>我的歷史紀錄 <small class="mu">（僅供查看）</small></h2>${info.history.map(h => `<details class="hd"><summary>${md(h.d)}（${wd(h.d)}）　${h.sub ? `🤝代 ${E(h.sub)}　` : ""}${ST[h.s] || E(h.s)}${SRC(h.src)}</summary>
 ${h.note ? `<p class="mini">幹部備註：${E(h.note)}</p>` : ""}<div class="ht">${E(h.text || "（無文字內容）").replace(/\n/g, "<br>")}</div>${h.ph.length ? H.gal(h.ph, "real") : ""}</details>`).join("")}</section>` : ""}`;
   bindReport();
+  if (!drop.report) { ["rti", "rt", "rd", "rc"].forEach(k => { if ($(k) && keepV[k]) $(k).value = keepV[k]; }); if ((keepV.rt || keepV.rti || rpics.length) && $("rgo")) { document.querySelector("details.rp").open = true; if (rpics.length) $("rth").innerHTML = rpics.map(p => `<img src="${p.u}" alt="">`).join(""); } }
+  else rpics = [];
+  const back = !drop.lunch && (keepV.tx || pics.length) ? keepV.tx || "" : null; drop = {};
   if (!ed.length) return;
   const cur = () => ed.find(x => x.k == $("d").value), ta = $("tx");
   const useMenu = () => !!$("um") && $("um").checked && cur().plat && cur().plat.length;
@@ -48,18 +54,23 @@ ${o.pics && o.pics.length ? `<label><input type="checkbox" id="up" ${o.usePics =
     if (!(o.plat && o.plat.length) && !o.menuTried) { const r = await H.moeFetch(o.d, true); o.menuTried = true;
       if (r.dishes.length) { o.plat = r.dishes.map(d => ({ n: d.n, t: d.t })); o.pics = r.dishes.filter(d => d.u).map(d => ({ n: d.n, t: d.t, u: d.u })); o.nut = r.nut; o.ing = r.ing; o.local = { dishes: r.dishes.map(d => ({ n: d.n, t: d.t, u: d.u })), nut: r.nut, ing: r.ing }; }
       if (cur() == o) showMenu(o); } };
-  if ($("d").tagName == "SELECT") $("d").onchange = sync; sync();
+  if ($("d").tagName == "SELECT") $("d").onchange = sync;
+  const backOk = back != null && ed.some(o => o.k == keepK); if (backOk && $("d").tagName == "SELECT") $("d").value = keepK; sync();
+  if (backOk) { ta.value = back; ta.dataset.tpl = keepTpl; $("th").innerHTML = pics.map(p => `<img src="${p.u}" alt="">`).join(""); } else pics = [];
   $("tpl").onclick = () => H.putTpl(ta, H.dishTpl(useMenu() ? cur().plat : ""));
-  $("ph").onchange = async e => { pics = []; $("th").innerHTML = ""; const fs = [...e.target.files];
-    if (fs.length > MAXPH) $("m").textContent = `最多 ${MAXPH} 張，只會上傳前 ${MAXPH} 張`;
-    for (const f of fs.slice(0, MAXPH)) { const p = await H.shrink(f); if (p) pics.push(p); else $("m").textContent = "有照片格式無法讀取（例如 HEIC），請改選 JPG/PNG"; }
-    $("th").innerHTML = pics.map(p => `<img src="${p.u}" alt="">`).join(""); };
+  // 選照片後要一點時間縮圖；處理完才送出，不然只會送出一部分
+  let phBusy = null;
+  $("ph").onchange = e => { pics = []; const fs = [...e.target.files]; $("th").innerHTML = '<span class="mini">照片處理中…</span>'; $("m").textContent = "";
+    phBusy = (async () => { let bad = 0; for (const f of fs.slice(0, MAXPH)) { const p = await H.shrink(f); if (p) pics.push(p); else bad++; }
+      $("m").className = bad ? "msg er" : "msg"; $("m").textContent = [fs.length > MAXPH ? `最多 ${MAXPH} 張，只會上傳前 ${MAXPH} 張` : "", H.badPics(bad)].filter(Boolean).join("；");
+      $("th").innerHTML = pics.map(p => `<img src="${p.u}" alt="">`).join(""); phBusy = null; })(); };
   $("go").onclick = async () => {
-    const m = $("m"), b = $("go"); if (H.isTpl(ta) && ta.value.trim() && !pics.length) { m.className = "msg er"; m.textContent = "範本還沒填寫內容喔"; return; }
+    const m = $("m"), b = $("go"); if (phBusy) { m.className = "msg"; m.textContent = "照片處理中，請稍等…"; await phBusy; } if (H.isTpl(ta) && ta.value.trim() && !pics.length) { m.className = "msg er"; m.textContent = "範本還沒填寫內容喔"; return; }
     if (!ta.value.trim() && !pics.length) { m.className = "msg er"; m.textContent = "請填寫試菜心得或選照片"; return; }
     b.disabled = true; m.className = "msg"; m.textContent = "送出中…（有照片會比較久）";
     try { const o = cur(), r = await post({ type: "submit", t: tok, date: o.d, sub: o.sub ? o.sub.c : "", text: ta.value.trim(), photos: pics.map(p => p.b64), useMenu: $("um") ? $("um").checked : true, usePics: $("up") ? $("up").checked : true, menu: o.local });
-      if (r.status !== "success") throw new Error(r.message); pics = []; await load(); $("app").insertAdjacentHTML("afterbegin", '<div class="msg ok">✅ 已送出，等待幹部審核。謝謝您！</div>');
+      if (r.status !== "success") throw new Error(r.message); pics = []; drop = { lunch: 1 }; await load();
+      $("app").insertAdjacentHTML("afterbegin", r.photoFailed ? `<div class="msg er">✅ 文字已送出，但有 ${r.photoFailed} 張照片沒有存進去，請重新選照片再送一次，或告訴幹部。</div>` : '<div class="msg ok">✅ 已送出，等待幹部審核。謝謝您！</div>'); scrollTo(0, 0);
     } catch (e) { m.className = "msg er"; m.textContent = "⚠️ " + (e.message === "Failed to fetch" ? "無法確認是否成功，請稍後重新整理確認，避免重複送出" : e.message); b.disabled = false; }
   };
 }
@@ -81,11 +92,13 @@ ${info.myIssues && info.myIssues.length ? `<section class="f"><h2>我提報的�
 <p class="mini">${{ "待查證": "幹部正在查證，確認後會轉達學校／營養師。", "已轉達": "已轉達學校／營養師，等待回覆。", "已回覆": "已取得學校／營養師回覆。", "持續追蹤": "幹部持續追蹤中。", "結案": x.pub ? "已結案。" : "幹部已處理完畢，這則已結案（未公開）。" }[x.prog] || ""}${x.merged ? `　和其他家長的反映合併為「${E(x.mergedTitle)}」一起處理。` : ""}</p>
 ${x.note ? `<p class="msg ok" style="font-size:.9rem">📝 幹部說明：${E(x.note)}</p>` : ""}${x.reply ? `<p class="mini">💬 最新回覆：${E(x.reply)}</p>` : ""}${x.pub && x.id ? `<p class="mini"><a href="issues.html#i-${encodeURIComponent(x.id)}">👉 到議題追蹤頁查看公開內容${x.pubTitle && x.pubTitle != x.title ? `（${E(x.pubTitle)}）` : ""}</a></p>` : ""}</details>`).join("")}</section>` : ""}`;
 function bindReport() { if (!$("rgo")) return;
-  $("rp").onchange = async e => { rpics = []; const fs = [...e.target.files].slice(0, 4); for (const f of fs) { const p = await H.shrink(f); if (p) rpics.push(p); } $("rth").innerHTML = rpics.map(p => `<img src="${p.u}" alt="">`).join(""); if (e.target.files.length > 4) $("rm").textContent = "最多 4 張，只會上傳前 4 張"; };
-  $("rgo").onclick = async () => { const m = $("rm"), b = $("rgo"), t = $("rt").value.trim(); if (t.length < 5) { m.className = "msg er"; m.textContent = "請描述具體情況"; return; }
+  let rBusy = null;
+  $("rp").onchange = e => { rpics = []; const fs = [...e.target.files].slice(0, 4); $("rth").innerHTML = '<span class="mini">照片處理中…</span>';
+    rBusy = (async () => { let bad = 0; for (const f of fs) { const p = await H.shrink(f); if (p) rpics.push(p); else bad++; } rBusy = null; if (!$("rth")) return; $("rth").innerHTML = rpics.map(p => `<img src="${p.u}" alt="">`).join(""); if (bad) { $("rm").className = "msg er"; $("rm").textContent = H.badPics(bad); } })(); if (e.target.files.length > 4) $("rm").textContent = "最多 4 張，只會上傳前 4 張"; };
+  $("rgo").onclick = async () => { const m = $("rm"), b = $("rgo"), t = $("rt").value.trim(); if (rBusy) { m.className = "msg"; m.textContent = "照片處理中，請稍等…"; await rBusy; } if (t.length < 5) { m.className = "msg er"; m.textContent = "請描述具體情況"; return; }
     b.disabled = true; m.className = "msg"; m.textContent = "送出中…";
     try { const r = await post({ type: "report", t: tok, date: $("rd").value, cat: $("rc").value, title: $("rti").value.trim(), text: t, photos: rpics.map(p => p.b64) }); if (r.status !== "success") throw new Error(r.message);
-      rpics = []; justSent = true; await load(); justSent = false; $("app").insertAdjacentHTML("afterbegin", '<div class="msg ok">✅ 已收到您的提報，幹部查證後會統一轉達並更新進度，謝謝您！可在下方「我提報的議題」查看送出的內容。</div>'); scrollTo(0, 0);
+      rpics = []; justSent = true; drop = { report: 1 }; await load(); justSent = false; $("app").insertAdjacentHTML("afterbegin", r.photoFailed ? `<div class="msg er">✅ 已收到您的提報，但有 ${r.photoFailed} 張照片沒有存進去，請告訴幹部或稍後再補。可在下方「我提報的議題」查看送出的內容。</div>` : '<div class="msg ok">✅ 已收到您的提報，幹部查證後會統一轉達並更新進度，謝謝您！可在下方「我提報的議題」查看送出的內容。</div>'); scrollTo(0, 0);
     } catch (e) { m.className = "msg er"; m.textContent = "⚠️ " + (e.message === "Failed to fetch" ? "無法確認是否成功，請稍後重新整理確認，避免重複送出" : e.message); b.disabled = false; } }; }
 load();
 })();

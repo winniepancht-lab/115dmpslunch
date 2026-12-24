@@ -57,10 +57,12 @@ H.load = () => {
 // 照片縮小（手機端先壓縮再上傳）
 H.shrink = f => new Promise(res => {
   const im = new Image(); im.onerror = () => res(null);
-  im.onload = () => { const k = Math.min(1, 1000 / Math.max(im.width, im.height)), c = document.createElement("canvas");
+  im.onload = () => { if (!im.width) return res(null); const k = Math.min(1, 1000 / Math.max(im.width, im.height)), c = document.createElement("canvas");
     c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
     const u = c.toDataURL("image/jpeg", .72); res({ u, b64: u.split(",")[1] }); };
   im.src = URL.createObjectURL(f); });
+// 讀不到的照片張數 → 提醒文字（iPhone 的 HEIC 在電腦版瀏覽器常讀不到）
+H.badPics = n => n ? `⚠️ ${n} 張照片讀不到（檔案損壞，或是電腦讀不了的 iPhone HEIC 格式），請改選 JPG／PNG，或直接用手機上傳` : "";
 
 // ---- 資料整理 ----
 H.build = (lunch, qa) => {

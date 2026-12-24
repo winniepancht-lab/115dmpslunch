@@ -3,7 +3,7 @@
 // 部署：部署 → 管理部署作業 → 鉛筆圖示 → 版本選「新版本」→ 部署（網址不變）。KEY 沿用原本的指令碼屬性。
 // 試算表「不要」發布到網路，也不要分享給別人；所有資料只由這支程式讀寫。
 
-const VERSION = '3.9';
+const VERSION = '3.9.1';
 const TZ = 'Asia/Taipei';
 const PHOTO_FOLDER = '東門試菜照片';
 const WINDOW_DAYS = 2;   // 家代可在輪值日當天起、往後 2 天內補填
@@ -67,17 +67,25 @@ function set_(t, r, obj) {
 function clearRows_(t) { const n = t.sh.getLastRow(); if (n > 1) t.sh.getRange(2, 1, n - 1, t.hs.length).clearContent(); }
 
 // 照片存雲端硬碟（知道連結者可看；連結只出現在私有試算表與管理後台，退回／刪除時會丟進垃圾桶）
+// 存不進去的照片不會讓整筆失敗：記在 photoErr_，回應時告訴網頁（見 doPost）
+let photoErr_ = [];
 function savePhotos_(photos, date) {
   if (!photos || !photos.length) return '';
-  const it = DriveApp.getFoldersByName(PHOTO_FOLDER);
-  const folder = it.hasNext() ? it.next() : DriveApp.createFolder(PHOTO_FOLDER);
+  let folder;
+  try { const it = DriveApp.getFoldersByName(PHOTO_FOLDER); folder = it.hasNext() ? it.next() : DriveApp.createFolder(PHOTO_FOLDER); }
+  catch (e) { photoErr_.push('雲端硬碟資料夾：' + (e.message || e)); return ''; }
   return photos.map(function (b64, i) {
-    const blob = Utilities.newBlob(Utilities.base64Decode(b64), 'image/jpeg', date + '-' + Date.now() + '-' + (i + 1) + '.jpg');
-    const f = folder.createFile(blob);
-    f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-    return 'https://drive.google.com/thumbnail?id=' + f.getId() + '&sz=w800';
-  }).join(',');
+    try {
+      if (!b64 || typeof b64 !== 'string') throw new Error('照片是空的');
+      const blob = Utilities.newBlob(Utilities.base64Decode(b64), 'image/jpeg', date + '-' + Date.now() + '-' + (i + 1) + '.jpg');
+      const f = folder.createFile(blob);
+      try { f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); }
+      catch (e) { photoErr_.push('第 ' + (i + 1) + ' 張已存，但無法設成「知道連結者可檢視」，網站上會看不到：' + (e.message || e)); }
+      return 'https://drive.google.com/thumbnail?id=' + f.getId() + '&sz=w800';
+    } catch (e) { photoErr_.push('第 ' + (i + 1) + ' 張：' + (e.message || e)); return ''; }
+  }).filter(Boolean).join(',');
 }
+function photoRes_(o) { if (photoErr_.length && o && o.status === 'success') { o.photoFailed = photoErr_.length; o.photoError = photoErr_.slice(0, 3).join('；'); } photoErr_ = []; return o; }
 function trashPhotos_(urls) {
   String(urls || '').split(',').forEach(function (u) {
     const m = u.match(/[?&]id=([\w-]+)/); if (!m) return;
@@ -262,7 +270,7 @@ function submit_(b) {
   const ex = rows_(t).filter(function (r) { return r['姓名'] === rep['姓名'] && ds_(r['日期']) === date && r['狀態'] !== '隱藏'; })[0];
   if (ex && (ex['狀態'] === '已發布' || ex['狀態'] === '僅記錄' || (ex['來源'] && ex['來源'] !== '家代填報'))) return err_('這筆已由幹部登錄或已上線，無法修改；如需更正請聯絡幹部');
   let ph = ex ? ex['照片連結'] : '';
-  if (photos.length) { trashPhotos_(ph); ph = savePhotos_(photos, date); }
+  if (photos.length) { const nw = savePhotos_(photos, date); if (nw) { trashPhotos_(ph); ph = nw; } }
   const data = { '日期': date, '姓名': rep['姓名'], '班級': rep['班級'], '年級': rep['年級'], '填報時間': now_(), '試菜內容': text, '照片連結': ph, '狀態': '待審', '審核備註': '', '來源': '家代填報', '使用平台照片': b.usePics === false ? '否' : '是', '使用平台菜單': b.useMenu === false ? '否' : '是', '代班': subFor };
   // 家代裝置查到的平台菜單（伺服器沒有存到時才採用；照片網址限平台網域）
   try { if (b.menu && b.menu.dishes && b.menu.dishes.length && !menuFor_(date, false, false).plat.length) menuSet_({ date: date, platform: b.menu }); } catch (e) {}
@@ -560,10 +568,11 @@ function doGet(e) {
 function doPost(e) {
   try {
     const b = JSON.parse(e.postData.contents);
-    if (b.type === 'submit') return out_(lock_(function () { return submit_(b); }));
-    if (b.type === 'report') return out_(lock_(function () { return reportIssue_(b); }));
+    photoErr_ = [];
+    if (b.type === 'submit') return out_(photoRes_(lock_(function () { return submit_(b); })));
+    if (b.type === 'report') return out_(photoRes_(lock_(function () { return reportIssue_(b); })));
     const bad = checkKey_(b.key); if (bad) return out_(err_(bad));
     const fn = OPS[b.op]; if (!fn) return out_(err_('未知的操作：' + b.op));
-    return out_(READ_ONLY[b.op] ? fn(b) : lock_(function () { return fn(b); }));
+    return out_(photoRes_(READ_ONLY[b.op] ? fn(b) : lock_(function () { return fn(b); })));
   } catch (x) { return out_(err_(String(x))); }
 }

@@ -31,16 +31,20 @@ function parseDone(text, roster, schedule, today) {
 // ---------- 基礎 ----------
 const api = async (op, p = {}, ms = 120000) => { const ac = new AbortController(), tm = setTimeout(() => ac.abort(), ms);
   try { const r = await (await fetch(C.GAS_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(Object.assign({ key: KEY, op }, p)), signal: ac.signal })).json();
-    if (r.status !== "success") throw new Error(r.message || "失敗"); return r; }
+    if (r.status !== "success") throw new Error(r.message || "失敗"); if (r.photoFailed) photoWarn.push(r.photoError || r.photoFailed + " 張照片沒有存進去"); return r; }
   catch (e) { throw new Error(e.name == "AbortError" ? "伺服器回應逾時" : e.message); } finally { clearTimeout(tm); } };
 // 可收合區塊（記住開合狀態）
 const folds = new Set(JSON.parse(localStorage.getItem("dmpa_fold") || '["links","add1"]'));
 const fold = (k, title, body) => `<details class="fold" data-fold="${k}" ${folds.has(k) ? "open" : ""}><summary><h2>${title}</h2></summary><div class="fb">${body}</div></details>`;
 const weekdays = (from, to) => { const o = []; for (let d = from; d && to && d <= to && o.length < 400; d = H.addDays(d, 1)) { const w = new Date(d + "T12:00:00Z").getUTCDay(); if (w > 0 && w < 6) o.push(d); } return o; };
 let tt; const toast = (t, er) => { const e = $("toast"); e.textContent = t; e.className = er ? "er" : ""; e.style.display = "block"; clearTimeout(tt); tt = setTimeout(() => e.style.display = "none", 3800); };
-const run = async (fn, ok, btn) => { if (btn) btn.disabled = true; try { const r = await fn(); if (ok) toast(typeof ok == "function" ? ok(r) : ok); return r === undefined ? true : r; }
+// 照片問題（讀不到、存不進雲端硬碟）不會讓整筆失敗，但一定要讓幹部知道，不能只顯示「完成」
+const photoWarn = []; let picBad = 0;
+const warnPics = () => { const m = [picBad ? H.badPics(picBad) : "", photoWarn.length ? "⚠️ 有照片沒有存進雲端硬碟：" + photoWarn.join("；") : ""].filter(Boolean).join("\n"); photoWarn.length = 0; picBad = 0; return m; };
+const run = async (fn, ok, btn) => { if (btn) btn.disabled = true; photoWarn.length = 0; try { const r = await fn(); const w = warnPics(), okT = ok ? (typeof ok == "function" ? (r ? ok(r) : "") : ok) : "";
+    if (w) { toast((okT ? okT + "\n" : "") + w, 1); clearTimeout(tt); tt = setTimeout(() => $("toast").style.display = "none", 9000); } else if (ok) toast(typeof ok == "function" ? ok(r) : ok); return r === undefined ? true : r; }
   catch (e) { toast("⚠️ " + (e.message == "Failed to fetch" ? "連線失敗，請先確認是否已送出，避免重複" : e.message), 1); return null; } finally { if (btn) btn.disabled = false; } };
-const FRONT = "3.9", verWarn = () => S.version == FRONT ? "" : `<div class="warn">⚠️ 後端 Apps Script 是 ${E(S.version)} 版，網頁是 ${FRONT} 版，部分功能會異常。請貼上最新的 Google_Apps_Script.js 並部署為「新版本」。</div>`;
+const FRONT = "3.9.1", verWarn = () => S.version == FRONT ? "" : `<div class="warn">⚠️ 後端 Apps Script 是 ${E(S.version)} 版，網頁是 ${FRONT} 版，部分功能會異常。請貼上最新的 Google_Apps_Script.js 並部署為「新版本」。</div>`;
 const reload = async () => { S = await api("state"); if (!S.records) throw new Error("Apps Script 還不是 v3 版：請貼上新的 Google_Apps_Script.js 並部署為「新版本」"); render(); };
 const gradeOf = c => (String(c || "").match(/[1-6]/) || [""])[0], GN = { 1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六" };
 const ck = c => { const m = String(c || "").split("/")[0].match(/(\d)(\d{2})([A-Za-z]?)/); return m ? [+m[1], +m[2], m[3]] : [9, 99, ""]; };
@@ -94,7 +98,7 @@ const TAB_HINT = { pend: "家代送來、還沒確認的東西都在這裡：試
 const PANES = () => ({ pend: pPend, add: pAdd, iss: pIss, rec: pRec, sch: pSch, stat: pStat, day: pDay, set: pSet });
 function render() {
   if (!PANES()[tab]) tab = "pend"; const y = scrollY; $("tabs").innerHTML = TABS.map(([k, v]) => `<button class="${k == tab ? "on" : ""}" data-t="${k}">${v}${k == "pend" && pend().length + pendIss().length ? `<span class="badge2">${pend().length + pendIss().length}</span>` : ""}${k == "sch" && Object.keys(se.pend).length ? '<span class="badge2">未存</span>' : ""}</button>`).join("");
-  $("pane").innerHTML = verWarn() + `<p class="mini tabhint">${TAB_HINT[tab] || ""}</p>` + PANES()[tab](); ({ add: bindAdd, iss: bindIss, sch: bindSch, set: bindSet }[tab] || (() => {}))(); scrollTo(0, y);
+  $("pane").innerHTML = verWarn() + `<p class="mini tabhint">${TAB_HINT[tab] || ""}</p>` + PANES()[tab](); ({ add: bindAdd, iss: bindIss, sch: bindSch, set: bindSet }[tab] || (() => {}))(); putDrafts(); scrollTo(0, y);
 }
 const go = t => { tab = t; try { localStorage.setItem("dmpa_tab", t); } catch (e) {} render(); scrollTo(0, 0); };
 $("tabs").onclick = e => { const b = e.target.closest("button"); if (b) go(b.dataset.t); };
@@ -111,16 +115,30 @@ ${ph.length ? `<div class="pks">${ph.map(u => `<div class="pk"><a href="${E(H.bi
 <div class="mini">追加照片：<input type="file" data-k="add" accept="image/*" multiple></div>
 ${(() => { const ns = dutyNames(r["日期"]).filter(n => n != r["姓名"]); return ns.length || r["代班"] ? `<div class="mini">🤝 代班：代替 <select data-k="sub" style="width:auto;display:inline-block"><option value="">（不是代班）</option>${[...new Set([...ns, ...(r["代班"] ? [r["代班"]] : [])])].map(n => `<option ${r["代班"] == n ? "selected" : ""}>${E(n)}</option>`).join("")}</select> 當天的輪值</div>` : ""; })()}
 <div class="opts mini"><label><input type="checkbox" data-k="um" ${r["使用平台菜單"] != "否" ? "checked" : ""}> 前台顯示平台菜單、營養與食材</label><label><input type="checkbox" data-k="up" ${r["使用平台照片"] != "否" ? "checked" : ""}> 前台顯示平台菜色照片（與家代實拍分開標示）</label></div>
-<div><input data-k="note" placeholder="退回原因（家代看得到）" style="margin-top:6px">${acts}</div></div>`; };
-async function recAct(b) {
-  const card = b.closest(".rv"), id = card.dataset.id, a = b.dataset.a, q = k => card.querySelector(`[data-k=${k}]`);
-  const text = q("text").value, note = q("note").value, rm = [...card.querySelectorAll("[data-rm]:checked")].map(x => x.dataset.rm), add = [];
-  for (const f of q("add").files) { const p = await H.shrink(f); if (p) add.push(p.b64); }
+<div><input data-k="note" placeholder="要退回時，在這裡寫原因（家代看得到）" style="margin-top:6px"><p class="mini unsaved">✏️ 這張有修改還沒存${s == "待審" ? "：按「核可上線」會連同修改一起上線" : "，請按「💾 存修改」"}</p>${acts}</div></div>`; };
+// 還沒存的修改：存好別張卡片、換分頁、重新整理資料後畫面重畫，打到一半的字也不會不見
+const drafts = {};
+function noteDraft(t) { const c = t.closest && t.closest("#pane .rv"); if (!c || !c.dataset.id) return; const d = drafts[c.dataset.id] || (drafts[c.dataset.id] = { v: {}, rm: {}, file: null });
+  if (t.dataset.rm) d.rm[t.dataset.rm] = t.checked; else if (t.dataset.k == "add") d.file = t; else if (t.dataset.k) d.v[t.dataset.k] = t.type == "checkbox" ? t.checked : t.value; else return;
+  c.classList.add("dirty"); }
+function putDrafts() { document.querySelectorAll("#pane .rv").forEach(c => { const d = drafts[c.dataset.id]; if (!d) return; c.classList.add("dirty");
+  Object.entries(d.v).forEach(([k, v]) => { const e = c.querySelector(`[data-k=${k}]`); if (e) e.type == "checkbox" ? e.checked = v : e.value = v; });
+  c.querySelectorAll("[data-rm]").forEach(e => { if (e.dataset.rm in d.rm) e.checked = d.rm[e.dataset.rm]; });
+  if (d.file) { const e = c.querySelector("[data-k=add]"); if (e && e != d.file) e.replaceWith(d.file); } }); }
+const hasDrafts = () => Object.keys(drafts).some(id => S && S.records.some(r => r.ID == id));
+// 讀出卡片上的修改 → 要送出的內容
+async function cardEdits(card) {
+  const id = card.dataset.id, q = k => card.querySelector(`[data-k=${k}]`);
+  const text = q("text").value, rm = [...card.querySelectorAll("[data-rm]:checked")].map(x => x.dataset.rm), add = [];
+  for (const f of q("add").files) { const p = await H.shrink(f); if (p) add.push(p.b64); else picBad++; }
   const orig = S.records.find(r => r.ID == id), up = q("up").checked, upCh = up != (orig["使用平台照片"] != "否"), um = q("um").checked, umCh = um != (orig["使用平台菜單"] != "否"), sub = q("sub") ? q("sub").value : (orig["代班"] || ""), subCh = sub != (orig["代班"] || ""), changed = text != orig["試菜內容"] || rm.length || add.length || upCh || umCh || subCh;
+  return { changed, send: Object.assign({ id, text, removePhotos: rm, addPhotos: add }, upCh ? { usePics: up } : {}, umCh ? { useMenu: um } : {}, subCh ? { sub } : {}) }; }
+async function recAct(b) {
+  const card = b.closest(".rv"), id = card.dataset.id, a = b.dataset.a, note = card.querySelector("[data-k=note]").value;
   if (a == "del" && !confirm("確定刪除這筆紀錄與照片？無法復原。")) return;
-  run(async () => { if (a != "del" && (changed || a == "save")) await api("rec_update", Object.assign({ id, text, removePhotos: rm, addPhotos: add }, upCh ? { usePics: up } : {}, umCh ? { useMenu: um } : {}, subCh ? { sub } : {}));
+  run(async () => { const { changed, send } = await cardEdits(card); if (a != "del" && (changed || a == "save")) await api("rec_update", send);
     if (a == "ok") await api("rec_status", { id, status: "已發布" }); if (a == "no") await api("rec_status", { id, status: "退回", note }); if (a == "hide") await api("rec_status", { id, status: "隱藏" });
-    if (a == "del") await api("rec_delete", { id }); await reload(); }, { ok: "✅ 已核可上線", no: "已退回", hide: "已下架", save: "已儲存", del: "已刪除" }[a], b); }
+    if (a == "del") await api("rec_delete", { id }); delete drafts[id]; await reload(); }, { ok: "✅ 已核可上線", no: "已退回", hide: "已下架", save: "已儲存", del: "已刪除" }[a], b); }
 
 // ---------- 待審核＋總覽 ----------
 function pPend() {
@@ -140,7 +158,7 @@ ${ev.length ? `<div class="pks">${ev.map(x => `<div class="pk"><a href="${E(H.bi
 <div class="acts"><button data-pa="ok">✅ 核可公開</button><button class="g" data-pa="edit">✏️ 調整後公開</button><button class="g" data-pa="keep">📨 收進議題（先不公開）</button><button class="g" data-pa="drop">🚫 不處理（結案）</button><button class="g r" data-pa="del">刪除</button></div>
 ${mains.length ? `<div class="row" style="margin-top:6px"><div><select data-pm><option value="">或併入既有議題…</option>${mains.map(m => `<option value="${m.ID}">${md(m["日期"])} ${E(m["標題"])}</option>`).join("")}</select></div><div style="flex:none"><button class="g" data-pa="merge">🔗 併入</button></div></div>` : ""}</div>`; }
 async function piAct(b) { const card = b.closest("[data-pi]"), id = card.dataset.pi, i = S.issues.find(x => x.ID == id), a = b.dataset.pa;
-  if (a == "edit") { ef = efFrom(i); ef.pub = true; ef.prog = "已轉達"; go("iss"); toast("已預設「公開・已轉達」，調整後按儲存"); return setTimeout(() => $("ef-box") && $("ef-box").scrollIntoView({ behavior: "smooth" }), 50); }
+  if (a == "edit") { if (!efLeave()) return; ef = efFrom(i); ef.pub = true; ef.prog = "已轉達"; go("iss"); toast("已預設「公開・已轉達」，調整後按儲存"); return setTimeout(() => $("ef-box") && $("ef-box").scrollIntoView({ behavior: "smooth" }), 50); }
   if (a == "ok") { const n = jso(i["佐證"], []).length; if (!confirm(`核可「${i["標題"]}」並公開到前台？\n\n請確認標題與描述沒有姓名、班級等個資${n ? `，${n} 張照片沒有人臉、名牌` : ""}。\n進度會改為「已轉達校方／廠商」，之後在「議題管理」更新。`)) return;
     return run(async () => { await api("issue_save", { id, public: true, prog: "已轉達" }); await reload(); }, "🌐 已核可公開，移到議題管理", b); }
   if (a == "keep") return run(async () => { await api("issue_save", { id, public: false, prog: "已轉達" }); await reload(); }, "📨 已收進議題管理（未公開）", b);
@@ -164,11 +182,14 @@ const phPoolHtml = (sc, targets) => { const a = PH[sc].pool; if (!a.length) retu
   return `<p class="mini er">還有 ${a.length} 張沒有自動對應（照片日期和紀錄對不上，或讀不到日期），請逐張選擇要放到哪一筆：</p><div class="pks">${a.map((p, j) => `<div class="pk"><img src="${p.u}" alt=""><span>${E(phTime(p))}・${E(p.src || "")}</span><select data-phm="${sc}|${j}"><option value="">放到…</option>${targets.map(x => `<option value="${E(x.key)}">${E(x.label)}</option>`).join("")}<option value="__del">不使用</option></select></div>`).join("")}</div>`; };
 const phCount = sc => Object.values(PH[sc].list).reduce((a, x) => a + x.length, 0);
 async function phUpload(sc, key, id) { const a = PH[sc].list[key] || [];
-  for (let i = 0; i < a.length; i += 4) { const b64 = []; for (const p of a.slice(i, i + 4)) { const s = await H.shrink(p.f); if (s) b64.push(s.b64); } if (b64.length) await api("rec_update", { id, addPhotos: b64 }); }
+  for (let i = 0; i < a.length; i += 4) { const b64 = []; for (const p of a.slice(i, i + 4)) { const s = await H.shrink(p.f); if (s) b64.push(s.b64); else picBad++; } if (b64.length) await api("rec_update", { id, addPhotos: b64 }); }
   const n = a.length; delete PH[sc].list[key]; return n; }
 
 // ---------- 補登 ----------
-let aPics = [], aMenu = null, bTxt = "", bSeq = 0;
+let aPics = [], aBad = 0, aBusy = null, aMenu = null, bTxt = "", bSeq = 0;
+// 補登打到一半切去別的分頁（或資料重新整理）再回來，內容還在
+let aForm = null; const A_KEEP = ["a-d", "a-r", "a-sub", "a-n", "a-c", "a-m", "a-t", "a-pub"];
+const aSave = () => { if (!$("a-t")) return; if (!aForm && !$("a-t").value.trim() && !$("a-m").value.trim() && !aPics.length) return; aForm = {}; A_KEEP.forEach(k => { const e = $(k); if (e) aForm[k] = e.type == "checkbox" ? e.checked : e.value; }); aForm.tpl = $("a-t").dataset.tpl || ""; };
 const fp = { from: "", to: "", no: true };
 const dutyNames = d => [...new Set(S.schedule.filter(x => x.d == d).map(x => x.n))];
 const recOf = (n, d) => n && S.records.find(r => r["姓名"] == n && r["日期"] == d && r["狀態"] != "隱藏");
@@ -226,13 +247,20 @@ ${aMenu.pics.length ? `<details class="pv"><summary class="mini">看平台菜色
   const subOpts = () => { const d = $("a-d").value, me = $("a-r").value, ns = dutyNames(d).filter(n => n != me && !recFor(n, d)), on = dutyNames(d).includes(me);
     $("a-sub").innerHTML = `<option value="">（不是代班）</option>` + ns.map(n => `<option value="${E(n)}" ${!on && me && ns.length ? (n == ns[0] ? "selected" : "") : ""}>${E((repOf(n) || {})["班級"] || "")} ${E(n)}</option>`).join(""); };
   $("a-r").onchange = () => { $("a-o").style.display = $("a-r").value ? "none" : ""; duty(); subOpts(); }; $("a-r").dispatchEvent(new Event("change"));
-  $("a-tpl").onclick = () => H.putTpl(ta, tplNow());
-  $("a-p").onchange = async e => { aPics = []; for (const f of e.target.files) { const p = await H.shrink(f); if (p) aPics.push(p); } $("a-th").innerHTML = aPics.map(p => `<img src="${p.u}" alt="">`).join(""); };
-  $("a-go").onclick = () => { const rp = S.roster.find(r => r["姓名"] == $("a-r").value), t = $("a-t").value.trim(); if (!t && !aPics.length) return toast("請填寫心得或選照片", 1);
+  $("a-tpl").onclick = () => { H.putTpl(ta, tplNow()); aSave(); };
+  // 選照片後要一點時間縮圖；處理完才能送出，不然只會送出一部分
+  $("a-p").onchange = e => { aPics = []; aBad = 0; const fs = [...e.target.files]; $("a-th").innerHTML = '<span class="mini">照片處理中…</span>';
+    aBusy = (async () => { for (const f of fs) { const p = await H.shrink(f); if (p) aPics.push(p); else aBad++; }
+      const th = $("a-th"); if (th) th.innerHTML = aPics.map(p => `<img src="${p.u}" alt="">`).join("") + (aBad ? `<p class="mini er">${H.badPics(aBad)}</p>` : ""); aBusy = null; aSave(); })(); };
+  $("a-go").onclick = async () => { if (aBusy) { toast("照片處理中，請稍等…"); await aBusy; } const rp = S.roster.find(r => r["姓名"] == $("a-r").value), t = $("a-t").value.trim(); if (!t && !aPics.length) return toast(aBad ? H.badPics(aBad) : "請填寫心得或選照片", 1);
     const mv = $("a-m").value.trim(), dv = $("a-d").value;
     run(async () => { if (H.isTpl(ta) && ta.value.trim() && !aPics.length && !confirm("範本還沒填寫內容，確定要送出嗎？")) return null;
       const r = await api("rec_add", { items: [{ date: dv, name: rp ? rp["姓名"] : $("a-n").value.trim(), cls: rp ? rp["班級"] : $("a-c").value.trim(), text: t, photos: aPics.map(p => p.b64), status: $("a-pub").checked ? "已發布" : "待審", sub: $("a-sub").value, usePics: $("a-up") ? $("a-up").checked : undefined, useMenu: $("a-um") ? $("a-um").checked : undefined }] });
-      if (mv && (!aMenu || mv != aMenu.dishes)) await api("menu_set", { date: dv, dishes: mv, source: "幹部" }); ta.dataset.tpl = ""; aPics = []; await reload(); return r; }, r => !r ? "" : r.skipped.length ? "這位家代這天已有紀錄，已略過" : "✅ 已補登", $("a-go")); };
+      if (mv && (!aMenu || mv != aMenu.dishes)) await api("menu_set", { date: dv, dishes: mv, source: "幹部" }); picBad += aBad; ta.dataset.tpl = ""; aForm = null; aPics = []; aBad = 0; await reload(); return r; }, r => !r ? "" : r.skipped.length ? "這位家代這天已有紀錄，已略過" : "✅ 已補登", $("a-go")); };
+  if (aForm) { const f = aForm; $("a-d").value = f["a-d"]; $("a-r").innerHTML = repOpts(f["a-r"], f["a-d"]); $("a-r").value = f["a-r"]; $("a-r").dispatchEvent(new Event("change"));
+    A_KEEP.forEach(k => { const e = $(k); if (k in f && e && k != "a-d" && k != "a-r") e.type == "checkbox" ? e.checked = f[k] : e.value = f[k]; }); ta.dataset.tpl = f.tpl; tplH(); if (f["a-d"] != S.today) fillMenu();
+    $("a-th").innerHTML = aPics.length ? aPics.map(p => `<img src="${p.u}" alt="">`).join("") + '<p class="mini">（照片已選好，送出時會一起上傳）</p>' : ""; }
+  else if (!aBusy) { aPics = []; aBad = 0; }
   // 已完成名單
   $("d-f").onchange = e => run(async () => { const f = e.target.files[0]; if (!f) return; await xlsxLib(); const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
     $("d-t").value = wb.SheetNames.flatMap(n => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true }).map(r => r.map(c => { const i = toIso(c); return typeof c == "number" && i ? i : c; }).filter(c => c !== "" && c != null).join(" "))).filter(Boolean).join("\n"); });
@@ -376,15 +404,19 @@ ${e.id && (!e.pub || e.prog == "待查證") ? `<button data-efa="savepub">✅ �
 const drawEf = () => { const b = $("ef-box"); if (b) b.innerHTML = ef ? efHtml() : `<button data-efa="new">➕ 新增議題</button>`; };
 const efQ = () => ({ id: ef.id, d: ef.date, t: ef.title || "（標題）", q: ef.summary, a: ef.reply, s: pubSt(ef.prog), tags: ef.tags, tl: ef.tl.filter(x => x.t.trim()).sort((a, b) => (a.d || "").localeCompare(b.d || "")), qas: ef.qa.filter(x => x.q.trim()), major: ef.major, pin: ef.pin,
   ev: [...ef.ev.filter(x => !x.rm && !x.h), ...ef.add.map(p => ({ u: p.u, c: ef.cap }))], up: S.today });
-async function efSave(btn) { const e = ef; if (!e.title.trim()) return toast("請填標題", 1);
+// 議題編輯：有改過就先問再關掉；照片處理完才存；存檔中不會再送一次（避免存成兩則）
+let efBusy = null, efSaving = false;
+const efLeave = () => !ef || !ef._d || confirm("這則議題有修改還沒儲存，確定要放棄嗎？");
+async function efSave(btn) { if (efSaving) return; if (efBusy) { toast("照片處理中，請稍等…"); await efBusy; } const e = ef; if (!e) return; if (!e.title.trim()) return toast("請填標題", 1);
+  if (!e.id && !e.summary.trim() && !e.reply.trim() && !e.add.length && !e.tl.some(x => x.t.trim())) return toast("請至少填寫反映內容、回覆或時間軸其中一項", 1);
   if ((e.add.length || e.pub && e.ev.some(x => x.f && !x.h && !x.rm)) && !e.ok) return toast("請先確認照片沒有人臉、名牌等個資，並勾選確認（或把家代照片設為不公開）", 1);
   if (e.pub && e.prog == "待查證" && !confirm("進度還是「待查證」，前台不會顯示。仍要儲存嗎？")) return;
-  run(async () => { const r = await api("issue_save", { id: e.id || undefined, date: e.date, title: e.title.trim(), summary: e.summary.trim(), reply: e.reply.trim(), prog: e.prog, public: e.pub, tags: e.tags, pin: e.pin, major: e.major, tl: e.tl, qa: e.qa,
+  efSaving = true; run(async () => { const r = await api("issue_save", { id: e.id || undefined, date: e.date, title: e.title.trim(), summary: e.summary.trim(), reply: e.reply.trim(), prog: e.prog, public: e.pub, tags: e.tags, pin: e.pin, major: e.major, tl: e.tl, qa: e.qa,
       photos: e.add.map(p => p.b64), caption: e.cap.trim(), note: (e.note || "").trim(), removePhotos: e.ev.filter(x => x.rm).map(x => x.raw), captions: e.ev.filter(x => !x.rm).map(x => ({ u: x.raw, c: x.c, h: !!x.h })) });
-    ef = null; await reload(); return r; }, "✅ 已儲存", btn); }
-function efAct(t) { const a = t.dataset.efa, i = +t.dataset.i;
-  if (a == "new") { ef = EF_NEW(); return drawEf(); }
-  if (a == "cancel") { ef = null; return drawEf(); }
+    ef = null; await reload(); return r; }, "✅ 已儲存", btn).finally(() => { efSaving = false; }); }
+function efAct(t) { const a = t.dataset.efa, i = +t.dataset.i; if (ef && !["new", "cancel", "save", "savepub", "prev"].includes(a)) ef._d = 1;
+  if (a == "new") { if (!efLeave()) return; ef = EF_NEW(); return drawEf(); }
+  if (a == "cancel") { if (!efLeave()) return; ef = null; return drawEf(); }
   if (a == "save") return efSave(t);
   if (a == "savepub") { ef.pub = true; if (ef.prog == "待查證") ef.prog = "已轉達"; return efSave(t); }
   if (a == "prev") { $("ef-prev").innerHTML = `<p class="mini">前台卡片預覽（點開看完整內容）：</p><div class="qa">${H.qaCard(efQ(), true)}</div>`; return; }
@@ -440,7 +472,7 @@ function bindIss() { const w = $("issw");
     if (t.closest("[data-efa]")) return efAct(t.closest("[data-efa]"));
     if (t.dataset.iba) return ibAct(t);
     const qp = t.closest("[data-qp]"); if (qp) { isf.p = isf.p == qp.dataset.qp ? "" : qp.dataset.qp; return render(); }
-    if (t.dataset.ie) { const r = S.issues.find(i => i.ID == t.dataset.ie); ef = efFrom(r);
+    if (t.dataset.ie) { if (ef && ef.id != t.dataset.ie && !efLeave()) return; const r = S.issues.find(i => i.ID == t.dataset.ie); ef = efFrom(r);
       if (progOf(r) == "待查證" && !r["合併至"]) { ef.pub = true; if (ef.prog == "待查證") ef.prog = "已轉達"; toast("已預設「公開・已轉達」，調整後按「儲存」"); }
       drawEf(); return $("ef-box").scrollIntoView({ behavior: "smooth" }); }
     if (t.dataset.id2) { const i = S.issues.find(x => x.ID == t.dataset.id2), k = kidsOf(i.ID).length; if (!confirm(`確定刪除「${i["標題"]}」與它的佐證照片？${k ? `\n已併入的 ${k} 則會改為「結案、不公開」（提報的家代會看到已結案）。` : ""}`)) return;
@@ -474,7 +506,7 @@ function bindIss() { const w = $("issw");
     if (ef && t.dataset.tl == "k") drawEf();
     if (ef && t.dataset.evr != null) ef.ev[+t.dataset.evr].rm = t.checked;
     if (ef && t.dataset.evh != null) ef.ev[+t.dataset.evh].h = t.checked;
-    if (t.id == "ef-p" && ef) { (async () => { for (const f of t.files) { const p = await H.shrink(f); if (p) ef.add.push(p); } drawEf(); })(); }
+    if (t.id == "ef-p" && ef) { const fs = [...t.files]; efBusy = (async () => { let bad = 0; for (const f of fs) { const p = await H.shrink(f); if (p) ef && ef.add.push(p); else bad++; } efBusy = null; if (ef) ef._d = 1; drawEf(); if (bad) toast(H.badPics(bad), 1); })(); }
     if (i != null && ib[i]) { if (t.dataset.ib == "on") ib[i].on = t.checked; else if (t.dataset.ibt) ib[i].tags = t.checked ? [...ib[i].tags, t.dataset.ibt] : ib[i].tags.filter(x => x != t.dataset.ibt); else if (t.dataset.ib) { ib[i][t.dataset.ib] = t.value; if (t.dataset.ib == "act") ib[i].prog = t.value == "new" ? "待查證" : "keep"; }
       saveIb(); if (t.dataset.ib == "on" || t.dataset.ib == "act") drawIb(); } }); }
 
@@ -710,7 +742,9 @@ pane.addEventListener("click", async e => { const t = e.target;
   if (t.dataset.mp) return run(async () => { await api("menu_set", { date: t.dataset.mp, showPics: t.dataset.v == "1" }); await reload(); }, "已更新");
   const g = t.closest("[data-go]"); if (g && !t.closest("button")) { rf.q = g.dataset.go; rf.s = rf.from = rf.to = ""; return go("rec"); }
   const act = t.dataset.act;
-  if (act == "all" && confirm(`確定將 ${pend().length} 筆全部上線？`)) run(async () => { await api("approve", { all: true }); await reload(); }, r => `✅ 已上線 ${r.count} 筆`, t);
+  if (act == "all" && confirm(`確定將 ${pend().length} 筆全部上線？${document.querySelector("#pane .rv.dirty") ? "\n有修改還沒存的卡片會先存好再上線。" : ""}`)) run(async () => {
+    for (const c of document.querySelectorAll("#pane .rv.dirty")) { const x = await cardEdits(c); if (x.changed) await api("rec_update", x.send); delete drafts[c.dataset.id]; }   // 改過的字先存，再一起上線
+    const r = await api("approve", { all: true }); await reload(); return r; }, r => `✅ 已上線 ${r.count} 筆`, t);
   if (act == "more") { rf.n += 60; render(); }
   if (act == "dir") { sts.dir *= -1; render(); }
   if (act == "csv") dl("家代試菜統計.csv", csv([["班級", "姓名", "已試菜次數", "排班次數", "達成率", "缺填次數", "最近試菜", "下次輪值", "已試菜日期", "缺填日期"], ...statRows().map(x => [x.c, x.n, x.done.length, x.sd.length, x.rate < 0 ? "" : Math.round(x.rate * 100) + "%", x.miss.length, x.last ? mdd(x.last) : "", x.next ? mdd(x.next) : "", x.done.map(mdd).join(","), x.miss.map(mdd).join(",")])]));
@@ -753,12 +787,12 @@ pane.addEventListener("click", async e => { const t = e.target;
   if (t.dataset.nt && confirm(`重產 ${t.dataset.nt} 的連結？舊連結立刻失效。`)) run(async () => { await api("rep_set", { name: t.dataset.nt, newToken: true }); await reload(); }, "✅ 已重產");
   if (t.dataset.en) run(async () => { await api("rep_set", { name: t.dataset.en, enabled: t.dataset.v == "1" }); await reload(); }, "已更新"); });
 let dbt; const later = fn => { clearTimeout(dbt); dbt = setTimeout(fn, 350); }, keep = id => { render(); const i = $(id); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } };
-pane.addEventListener("input", e => { const t = e.target, i = t.closest(".card2")?.dataset.i;
+pane.addEventListener("input", e => { const t = e.target; noteDraft(t); if (A_KEEP.includes(t.id)) aSave(); if (ef && t.closest("#ef-box")) ef._d = 1; const i = t.closest(".card2")?.dataset.i;
   if (t.id == "r-q") { rf.q = t.value; later(() => keep("r-q")); } if (t.id == "s-q") { sts.q = t.value; later(() => keep("s-q")); } if (t.id == "l-q") { lk.q = t.value; later(() => keep("l-q")); }
   if (t.id == "ro-q") { ro.q = t.value; later(() => keep("ro-q")); }
   if (t.dataset.b && i != null && batch[i]) batch[i][t.dataset.b] = t.value; if (t.dataset.d && i != null) { dn[i][t.dataset.d] = t.value; }
   });
-pane.addEventListener("change", e => { const t = e.target, i = t.closest(".card2")?.dataset.i;
+pane.addEventListener("change", e => { const t = e.target; noteDraft(t); if (A_KEEP.includes(t.id)) aSave(); if (ef && t.closest("#ef-box")) ef._d = 1; const i = t.closest(".card2")?.dataset.i;
   if (t.dataset.d && i != null) { dn[i][t.dataset.d] = t.value; drawDone(); }
   if (t.dataset.b && i != null && batch[i]) { const x = batch[i], k = t.dataset.b; x[k] = t.value;
     if (k == "act") x.actSet = 1; if (k == "sub") x.subSet = 1; if (k == "name") { x.how = t.value ? "手動" : ""; if (t.value) x.c = String((repOf(t.value) || {})["班級"] || x.c).split("/")[0]; }
@@ -782,7 +816,7 @@ function remind() { const ds = [...new Set(S.schedule.map(x => x.d))].filter(d =
   const lines = ds.map(d => { const ns = dutyNames(d).filter(n => ["miss", "today"].includes(stOf(n, d))); return ns.length ? `${md(d)}（${wd(d)}）${ns.map(n => `${n}（${(repOf(n) || {})["班級"] || ""}）`).join("、")}` : ""; }).filter(Boolean);
   if (!lines.length) return toast("近 3 個輪值日都已填寫 🎉");
   cp(`【營養午餐試菜提醒】\n${lines.join("\n")}\n以上家長代表辛苦了！還沒填寫試菜心得的話，麻煩用個人專屬連結補填（輪值後 ${2} 天內可補填），謝謝 🙏`); }
-addEventListener("beforeunload", e => { if (Object.keys(se.pend).length || batch.length || ib.length) { e.preventDefault(); e.returnValue = ""; } });
+addEventListener("beforeunload", e => { if (hasDrafts() || aForm || (ef && ef._d) || Object.keys(se.pend).length || batch.length || ib.length) { e.preventDefault(); e.returnValue = ""; } });
 addEventListener("scroll", () => { $("top").style.display = scrollY > 700 ? "block" : "none"; }, { passive: true });
 $("top").onclick = () => scrollTo({ top: 0, behavior: "smooth" });
 pane.addEventListener("change", e => { const t = e.target; const d = t.dataset.ms || t.dataset.mps; if (!d) return;
