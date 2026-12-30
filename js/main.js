@@ -32,12 +32,13 @@ function render() {
   if (!D.length && !Q.length) { $("view").innerHTML = `<div class="empty">🌱 ${+mo}月還沒有紀錄</div>`; return; }
   const photos = D.reduce((a, x) => a + x.ph.length, 0), track = Q.filter(q => q.s == "追蹤中").length;
   let h = `<div class="st"><div><b>${D.length}</b>試菜天數</div><div><b>${D.reduce((a, x) => a + x.reps.length, 0)}</b>✏️ 代表回報</div><div><b>${photos}</b>📷 照片</div><div><b>${Q.length}</b>💬 反映事項</div>${track ? `<div><b>${track}</b>⏳ 追蹤中</div>` : ""}</div>`;
-  if (Q.length) h += `<h2>家長反映與校方回覆 <a class="mu" href="issues.html" style="font-size:.85rem;font-weight:400">搜尋全部議題 →</a></h2><div class="qa">${[...Q].reverse().map(q => H.qaCard(q)).join("")}</div>`;
   if (D.length) {
     const wm = {}; D.forEach(x => (wm[H.monday(x.d)] = wm[H.monday(x.d)] || []).push(x));
     const ks = Object.keys(wm).sort().reverse();
     h += `<h2>每週試菜紀錄<span class="mu">（點週次展開）</span></h2>` + ks.map((k, i) => weekBlock(k, wm[k], all, i == 0)).join("");
   }
+  // 議題放在試菜紀錄後面，只列最新 3 則，其他到議題頁看
+  if (Q.length) h += `<h2>家長反映與校方回覆<span class="mu">（${+mo}月共 ${Q.length} 則）</span></h2><div class="qa">${[...Q].reverse().slice(0, 3).map(q => H.qaCard(q)).join("")}</div><a class="wlink" href="issues.html">💬 看全部議題 →</a>`;
   $("view").innerHTML = h;
 }
 

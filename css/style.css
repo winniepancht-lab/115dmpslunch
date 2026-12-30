@@ -133,3 +133,8 @@ details>*{box-sizing:border-box}
 .flt .row{display:flex;gap:8px;flex-wrap:wrap}.flt .row>*{flex:1;min-width:130px}.flt label.l{display:block;font-size:.82rem;font-weight:700;color:var(--mu);margin:8px 0 2px}
 .pills{display:flex;gap:6px;flex-wrap:wrap}.pills button{font:inherit;font-size:.85rem;border:2px solid var(--bd);background:#fff;color:var(--tx);border-radius:99px;padding:2px 12px;cursor:pointer}.pills button.on{background:var(--ac);border-color:var(--ac);color:#fff}
 .featured h2{color:var(--rd)}.cnt{font-size:.88rem;color:var(--mu);margin:4px 0}mark{background:#fff1a8;padding:0 1px;border-radius:3px}
+
+/* 首頁快速連結：一排三顆小按鈕 */
+.qk{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.qk a{display:flex;align-items:center;justify-content:center;min-height:44px;padding:4px 6px;border:2px solid #b9dcff;border-radius:16px;background:var(--sk);color:var(--tx);font-size:.9rem;font-weight:700;text-align:center;text-decoration:none;line-height:1.3}
+.qk a:nth-child(1){background:var(--mt);border-color:#8fdcae}.qk a:nth-child(2){background:var(--pk);border-color:#ffc2d9}
