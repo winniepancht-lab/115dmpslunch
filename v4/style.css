@@ -364,3 +364,6 @@ button.file-chip { cursor: pointer; font: inherit; }
   .share-pop { position: fixed; left: 12px; right: 12px; top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 40; padding: 8px; box-shadow: 0 -4px 40px rgba(60, 40, 20, .28); }
   .share-pop::before { content: '分享到 LINE'; display: block; padding: 8px 12px 4px; font-size: 12px; color: var(--muted); }
 }
+
+/* 午餐版：議題頁沒有側欄，清單佔滿 */
+.iss-layout.iss-one { grid-template-columns: minmax(0, 1fr); }

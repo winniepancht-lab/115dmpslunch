@@ -32,7 +32,10 @@
     });
   }
   function renderCats(list) {
-    const box = $('catList'); box.replaceChildren();
+    // 午餐版：沒有「問題類別」側欄，只在上方列出午餐議題的細項
+    const box = $('catList');
+    if (!box) return renderSubs(list, state.data.cats.find((x) => x.name === state.cat) || state.data.cats.filter((c) => list.some((x) => x.main === c.name))[0], true);
+    box.replaceChildren();
     const all = el('button', 'cat-row' + (state.cat ? '' : ' on')); all.type = 'button';
     all.append(el('span', 'cat-dot'), el('span', 'cat-name', '全部'), el('span', 'cat-n', String(list.length)));
     all.onclick = () => { state.cat = ''; state.sub = ''; update(); };
@@ -49,15 +52,17 @@
       b.onclick = () => { state.cat = state.cat === c.name ? '' : c.name; state.sub = ''; update(); };
       box.append(b);
     });
+    renderSubs(list, state.data.cats.find((x) => x.name === state.cat), false);
+  }
+  function renderSubs(list, c, only) {
     const subs = $('subRow'); subs.replaceChildren();
-    const c = state.data.cats.find((x) => x.name === state.cat);
     subs.hidden = !c;
     if (c) {
       const inCat = list.filter((x) => x.main === c.name);
       [''].concat(c.subs).forEach((s) => {
         const n = s ? inCat.filter((x) => x.sub === s).length : inCat.length;
         if (s && !n) return;
-        const b = el('button', 'chip', (s || '全部' + c.name) + ' ' + n); b.type = 'button';
+        const b = el('button', 'chip', (s || (only ? '全部' : '全部' + c.name)) + ' ' + n); b.type = 'button';
         b.setAttribute('aria-pressed', String(state.sub === s));
         b.onclick = () => { state.sub = s; update(); };
         subs.append(b);
