@@ -145,3 +145,5 @@ details>*{box-sizing:border-box}
 .more-f>summary{cursor:pointer;min-height:40px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.9rem;font-weight:700;color:var(--ac);list-style:none}.more-f>summary::-webkit-details-marker{display:none}
 .more-f>summary:after{content:"▾";margin-left:auto}.more-f[open]>summary:after{content:"▴"}
 .more-f .pk{font-weight:400;color:var(--tx);background:var(--ac2);border-radius:99px;padding:1px 10px}
+.ban a{display:block}
+.who{display:flex;flex-wrap:wrap;gap:4px 12px;margin:6px 0}.who.need{background:var(--bt);border-radius:12px;padding:6px 10px}

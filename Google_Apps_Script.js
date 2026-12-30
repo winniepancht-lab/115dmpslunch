@@ -3,12 +3,12 @@
 // 部署：部署 → 管理部署作業 → 鉛筆圖示 → 版本選「新版本」→ 部署（網址不變）。KEY 沿用原本的指令碼屬性。
 // 試算表「不要」發布到網路，也不要分享給別人；所有資料只由這支程式讀寫。
 
-const VERSION = '3.9.1';
+const VERSION = '3.10.0';
 const TZ = 'Asia/Taipei';
 const PHOTO_FOLDER = '東門試菜照片';
 const WINDOW_DAYS = 2;   // 家代可在輪值日當天起、往後 2 天內補填
 const S_REC = '紀錄', S_ISS = '議題', S_SCH = '班表', S_ROS = '家代名冊', S_MENU = '菜單';
-const REC_COLS = ['ID', '日期', '姓名', '班級', '年級', '填報時間', '試菜內容', '照片連結', '狀態', '審核備註', '審核時間', '來源', '菜單圖片', '使用平台照片', '使用平台菜單', '代班'];
+const REC_COLS = ['ID', '日期', '姓名', '班級', '年級', '填報時間', '試菜內容', '照片連結', '狀態', '審核備註', '審核時間', '來源', '菜單圖片', '使用平台照片', '使用平台菜單', '代班', '取代ID'];
 const ISS_COLS = ['ID', '日期', '標題', '摘要', '回覆', '狀態', '照片連結', '公開', '建立時間', '更新時間', '分類', '進度', '時間軸', '問答', '佐證', '置頂', '重大', '合併至', '來源', '提報人', '班級', '原始提報', '處理說明'];
 // 議題：內部「進度」五段 → 前台只看到三種狀態燈號
 const PROG = ['待查證', '已轉達', '已回覆', '持續追蹤', '結案'];
@@ -293,7 +293,7 @@ function recById_(t, id) { return rows_(t).filter(function (r) { return r['ID'] 
 function approve_(b) {
   const t = tbl_(S_REC, REC_COLS); let n = 0;
   rows_(t).forEach(function (r) {
-    if (b.all ? r['狀態'] === '待審' : (b.ids || []).indexOf(r['ID']) >= 0) { set_(t, r._r, { '狀態': '已發布', '審核時間': now_(), '審核備註': '' }); n++; }
+    if (b.all ? r['狀態'] === '待審' : (b.ids || []).indexOf(r['ID']) >= 0) { set_(t, r._r, { '狀態': '已發布', '審核時間': now_(), '審核備註': '' }); if (r['取代ID']) llMergeRev_(t, r['ID']); n++; }
   });
   return { status: 'success', count: n };
 }
@@ -301,6 +301,7 @@ function recStatus_(b) {
   if (['待審', '已發布', '退回', '隱藏', '僅記錄'].indexOf(b.status) < 0) return err_('狀態不正確');
   const t = tbl_(S_REC, REC_COLS), r = recById_(t, b.id); if (!r) return err_('找不到這筆紀錄');
   set_(t, r._r, { '狀態': b.status, '審核時間': now_(), '審核備註': b.note || '' });
+  if (b.status === '已發布' && r['取代ID']) llMergeRev_(t, r['ID']);
   return { status: 'success' };
 }
 function recUpdate_(b) {
@@ -340,7 +341,7 @@ function recBulk_(b) {   // 多筆一起改狀態或刪除
   const t = tbl_(S_REC, REC_COLS), ids = b.ids || [], rs = rows_(t).filter(function (r) { return ids.indexOf(r['ID']) >= 0; });
   if (b.del) { rs.sort(function (a, c) { return c._r - a._r; }).forEach(function (r) { trashPhotos_(r['照片連結']); t.sh.deleteRow(r._r); }); return { status: 'success', count: rs.length }; }
   if (['待審', '已發布', '退回', '隱藏', '僅記錄'].indexOf(b.status) < 0) return err_('狀態不正確');
-  rs.forEach(function (r) { set_(t, r._r, { '狀態': b.status, '審核時間': now_() }); });
+  rs.forEach(function (r) { set_(t, r._r, { '狀態': b.status, '審核時間': now_() }); if (b.status === '已發布' && r['取代ID']) llMergeRev_(t, r['ID']); });
   return { status: 'success', count: rs.length };
 }
 const okPic_ = function (u) { return String(u || '').indexOf(MOE_HOST + '/dish/pic/') === 0; };
@@ -552,10 +553,389 @@ function status_() {
   return { status: 'success', version: VERSION, driveFolder: DriveApp.getFoldersByName(PHOTO_FOLDER).hasNext(),
     sheets: ss.getSheets().map(function (sh) { const c = sh.getLastColumn(); return { name: sh.getName(), rows: sh.getLastRow(), headers: c ? sh.getRange(1, 1, 1, c).getValues()[0] : [] }; }) };
 }
-const OPS = { state: state_, status: status_, menu_test: menuGet_, menu_get: menuGet_, approve: approve_, rec_status: recStatus_, rec_update: recUpdate_, rec_delete: recDelete_, rec_add: recAdd_,
+// ======================= LINE 小幫手（3.10 新增；沒設定金鑰前完全不動作）=======================
+// 設定在後台「⚙️ QR 與設定 → LINE 小幫手」。群組角色：lunch＝試菜群、空白＝不處理（什麼都不留）。
+var LINE_P = function () { return PropertiesService.getScriptProperties(); };
+function lineGroups_() { try { return JSON.parse(LINE_P().getProperty('LINE_GROUPS') || '{}'); } catch (e) { return {}; } }
+function lineGroupsSave_(g) { LINE_P().setProperty('LINE_GROUPS', JSON.stringify(g)); }
+function lineStat_(o) {
+  var s; try { s = JSON.parse(LINE_P().getProperty('LINE_STAT') || '{}'); } catch (e) { s = {}; }
+  if (o) { Object.keys(o).forEach(function (k) { s[k] = o[k]; }); LINE_P().setProperty('LINE_STAT', JSON.stringify(s)); }
+  return s;
+}
+function lineApi_(path, data) {
+  var o = { headers: { Authorization: 'Bearer ' + LINE_P().getProperty('LINE_TOKEN') }, muteHttpExceptions: true };
+  return UrlFetchApp.fetch((data ? 'https://api-data.line.me' : 'https://api.line.me') + path, o);
+}
+function lineGroupName_(gid) {
+  var r = lineApi_('/v2/bot/group/' + gid + '/summary');
+  return r.getResponseCode() === 200 ? JSON.parse(r.getContentText()).groupName : '';
+}
+
+// ---- 後台操作（都要通關密語，見 OPS）----
+function lineInfo_() {
+  var p = LINE_P(), g = lineGroups_();
+  return { status: 'success', hasToken: !!p.getProperty('LINE_TOKEN'), key: p.getProperty('LINE_KEY') || '', stat: lineStat_(), auto: llAuto_(),
+    groups: Object.keys(g).map(function (id) { return { id: id, name: g[id].name || '', role: g[id].role || '', left: !!g[id].left }; }) };
+}
+function lineSave_(b) {
+  var tok = String(b.token || '').trim(); if (!tok) return err_('請貼上 Channel access token');
+  // 先確認 LINE 認得這組，才換掉原本的
+  var r = UrlFetchApp.fetch('https://api.line.me/v2/bot/info', { headers: { Authorization: 'Bearer ' + tok }, muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) return err_('LINE 不接受這組 Channel access token（' + r.getResponseCode() + '），請確認是「長期」的那組、整串都有複製到');
+  var p = LINE_P(); p.setProperty('LINE_TOKEN', tok);
+  if (!p.getProperty('LINE_KEY')) p.setProperty('LINE_KEY', token_());
+  var o = lineInfo_(); o.bot = JSON.parse(r.getContentText()).displayName || ''; return o;
+}
+function lineOff_() {   // 停用：金鑰與網址都清掉，LINE 送來的一律不收；已經整理好的紀錄不受影響
+  var p = LINE_P(); p.setProperty('LINE_TOKEN', ''); p.setProperty('LINE_KEY', ''); return lineInfo_();
+}
+function lineGroupSet_(b) {
+  var g = lineGroups_(); if (!g[b.id]) return err_('找不到這個群組');
+  g[b.id].role = b.role === 'lunch' ? 'lunch' : ''; if (!g[b.id].name) g[b.id].name = lineGroupName_(b.id);
+  lineGroupsSave_(g); return lineInfo_();
+}
+function lineAutoSet_(b) { LINE_P().setProperty('LINE_AUTO_LUNCH', b.on ? '1' : '0'); return lineInfo_(); }
+// 檢查連線：讀 LINE 那邊設定的 Webhook 網址與開關，必要時幫忙填好，再請 LINE 送一次測試
+function lineCheck_(b) {
+  var hook = b.hook, fix = b.fix;
+  if (!LINE_P().getProperty('LINE_TOKEN')) throw new Error('請先完成第 1 步（貼上金鑰）');
+  hook = String(hook || ''); if (hook.indexOf('?key=' + LINE_P().getProperty('LINE_KEY')) < 0) throw new Error('Webhook 網址不對，請重新整理後台再試');
+  if (fix) {
+    var w = UrlFetchApp.fetch('https://api.line.me/v2/bot/channel/webhook/endpoint', { method: 'put', contentType: 'application/json', payload: JSON.stringify({ endpoint: hook }),
+      headers: { Authorization: 'Bearer ' + LINE_P().getProperty('LINE_TOKEN') }, muteHttpExceptions: true });
+    if (w.getResponseCode() !== 200) throw new Error('LINE 不讓我們填網址（' + w.getResponseCode() + '）：' + w.getContentText().slice(0, 120));
+  }
+  var g = lineApi_('/v2/bot/channel/webhook/endpoint'), info = g.getResponseCode() === 200 ? JSON.parse(g.getContentText()) : {};
+  var cache = CacheService.getScriptCache(), before = cache.get('line_ping') || '';
+  var t = UrlFetchApp.fetch('https://api.line.me/v2/bot/channel/webhook/test', { method: 'post', contentType: 'application/json', payload: JSON.stringify({ endpoint: hook }),
+    headers: { Authorization: 'Bearer ' + LINE_P().getProperty('LINE_TOKEN') }, muteHttpExceptions: true });
+  var test = t.getResponseCode() === 200 ? JSON.parse(t.getContentText()) : { success: false, reason: 'HTTP ' + t.getResponseCode() };
+  var reached = false;
+  for (var i = 0; i < 4 && !reached; i++) { if (i) Utilities.sleep(1000); reached = (cache.get('line_ping') || '') !== before; }
+  return { status: 'success', endpoint: info.endpoint || '', active: !!info.active, same: info.endpoint === hook, test: test, reached: reached, line: lineInfo_() };
+}
+
+// 由 doPost 轉過來（網址上有 ?key= 的才是 LINE）
+function lineWebhook_(e) {
+  var p = LINE_P();
+  // Apps Script 讀不到 LINE 的簽章標頭，所以用網址上的密鑰確認是 LINE 送來的
+  if (!p.getProperty('LINE_KEY') || !e || !e.parameter || e.parameter.key !== p.getProperty('LINE_KEY')) return ContentService.createTextOutput('forbidden');
+  // 記下「LINE 有連到這裡」（用快取，後台檢查時才讀得到最新的；指令碼屬性在同一次執行中可能讀到舊值）
+  try { CacheService.getScriptCache().put('line_ping', String(Date.now()), 21600); } catch (x) {}
+  var body; try { body = JSON.parse(e.postData.contents || '{}'); } catch (x) { return ContentService.createTextOutput('OK'); }
+  var evs = body.events || [], g = lineGroups_(), changed = false, n = 0;
+  try {
+    evs.forEach(function (ev) {
+      var src = ev.source || {}, gid = src.groupId; if (src.type !== 'group' || !gid) return;
+      if (!g[gid]) { g[gid] = { name: '', role: '', at: new Date().toISOString() }; changed = true; }
+      if (ev.type === 'join') { g[gid].name = lineGroupName_(gid) || g[gid].name; g[gid].left = false; g[gid].at = new Date(ev.timestamp).toISOString(); changed = true; return; }
+      if (ev.type === 'leave') { g[gid].left = true; changed = true; return; }
+      if (ev.type === 'unsend') { if (g[gid].role === 'lunch') lineLunchUnsend_(ev); return; }
+      if (ev.type !== 'message') return;
+      n++;
+      if (g[gid].role === 'lunch') lineLunchEvent_(ev);
+      // 沒設定角色的群組：什麼都不留
+    });
+    if (changed) lineGroupsSave_(g);
+    if (evs.length) lineStat_({ last: new Date().toISOString(), events: (lineStat_().events || 0) + n });
+    else lineStat_({ ping: new Date().toISOString() });   // LINE 的連線測試（沒有事件）
+  } catch (err) { console.error(err); lineStat_({ lastErr: new Date().toISOString() + ' ' + (err.message || err) }); }
+  try { fillLineMenus_(); } catch (err) { console.error(err); }   // 紀錄都存好了，最後才去查教育部菜單
+  if (evs.length) lineDaily_();
+  return ContentService.createTextOutput('OK');
+}
+
+// 每天第一次收到訊息時：清掉兩天前的暫存、補抓最近的教育部菜單（不用排程，就不必多要授權）
+function lineDaily_() {
+  var p = LINE_P(), d = today_(); if (p.getProperty('LINE_DAILY') === d) return;
+  p.setProperty('LINE_DAILY', d);
+  try { cleanupLineLunch_(); } catch (e) { console.error(e); }
+  try { fillRecentMenus_(); } catch (e) { console.error(e); }
+}
+function lineName_(groupId, userId) {
+  var cache = CacheService.getScriptCache(), k = 'n:' + userId;
+  var hit = cache.get(k); if (hit) return hit;
+  var res = UrlFetchApp.fetch('https://api.line.me/v2/bot/group/' + groupId + '/member/' + userId, {
+    headers: { Authorization: 'Bearer ' + PropertiesService.getScriptProperties().getProperty('LINE_TOKEN') }, muteHttpExceptions: true,
+  });
+  var name = res.getResponseCode() === 200 ? JSON.parse(res.getContentText()).displayName : '';
+  cache.put(k, name, 21600);
+  return name;
+}
+
+// LINE 收到的回報：把那天的菜單補上。查詢平台要好幾秒，所以不鎖試算表，只有寫入時才鎖；查不到不影響已存好的紀錄
+function fillMenu_(date) {
+  if (menuFor_(date, false).plat.length) return true;
+  const cache = CacheService.getScriptCache(); if (cache.get('mf_' + date)) return false;
+  const r = fetchMoe_(date, true), md = date.slice(5).replace('-', '/');
+  if (!r.dishes.length) { cache.put('mf_' + date, '1', 900); lineStat_({ lastMenu: now_() + ' ' + md + ' 平台查不到菜單，晚點會再試' }); return false; }
+  lock_(function () { menuSet_({ date: date, platform: { dishes: r.dishes, nut: r.nut, ing: r.ing } }); });
+  lineStat_({ lastMenu: now_() + ' ' + md + ' 菜單已帶入' }); return true;
+}
+let llDays = {};   // 這次收到的回報是哪幾天的
+function fillLineMenus_() { const ds = Object.keys(llDays); llDays = {}; ds.forEach(function (d) { try { fillMenu_(d); } catch (e) { console.error(e); } }); }
+// 每天第一次收到訊息時補一次：最近 14 天有試菜紀錄、還沒有平台菜單的日子（廠商較晚登錄，或當時平台連不上）
+function fillRecentMenus_() {
+  const from = addDays_(today_(), -14), have = {}, need = {};
+  rows_(tbl_(S_MENU, MENU_COLS)).forEach(function (m) { if (menuInfo_(m).plat.length) have[ds_(m['日期'])] = 1; });
+  rows_(tbl_(S_REC, REC_COLS)).forEach(function (r) { const d = ds_(r['日期']); if (d >= from && d <= today_() && !have[d] && ['待審', '已發布', '僅記錄'].indexOf(r['狀態']) >= 0) need[d] = 1; });
+  Object.keys(need).sort().reverse().slice(0, 5).forEach(function (d) { try { fillMenu_(d); } catch (e) { console.error(e); } });
+}
+// ---- LINE-LUNCH-BEGIN ----
+// ======================= LINE 小幫手：試菜群 =======================
+// 試菜群裡的「試菜回報」整理成一筆試菜紀錄，一律先放「待審」；同一人回報前後 30 分鐘內傳的照片自動附上。
+// 不是試菜回報的文字（聊天、公告、問答）一收到就丟掉，不保存。
+var LL_SHEET = 'LINE試菜暫存';
+var LL_COLS = ['訊息ID', '時間', '使用者', '顯示名稱', '類型', '照片連結', '紀錄ID'];
+var LL_WIN = 30 * 60000, LL_PRE = 60 * 60000;   // 回報後 30 分鐘、回報前 60 分鐘內的照片算同一筆
+
+function llTbl_() { return tbl_(LL_SHEET, LL_COLS); }
+
+// ---- 判斷是不是試菜回報（純文字規則，跟後台「貼 LINE 補登」同一套想法） ----
+var LL_DISH = /^[\s*＊・•\-－➡️▶️►→✅☑️🔸🔹]*(?:\(right\)|right\))?\s*[^\s：:，。,]{1,16}?\s*(?:[（(][^）)]{0,20}[）)])?\s*[：:－\-—]/;
+var LL_DATE = /(?:^|[^\d])\d{1,2}\s*[\/／.]\s*\d{1,2}(?![\d:：])/;
+// 班級號碼：1～6 年級的 01～11 班（115、116 是民國年，不算）
+var LL_CLS = /(?:^|[^\d])([1-6](?:0[1-9]|1[01]))(?!\d)/;
+var LL_TIME = /\d{1,2}\s*[:：]\s*\d{2}(?!\d)/g;
+function llLines_(t) { return String(t || '').split(/\n+/).map(function (x) { return x.trim(); }).filter(Boolean); }
+function llIsTrial_(t) {
+  t = String(t || '').trim(); if (t.length < 12) return false;
+  var lines = llLines_(t), head = lines.slice(0, 5).join(' '), first = lines[0] || '';
+  if (/@All|請各位|請大家|提醒各位/i.test(lines.slice(0, 3).join(' '))) return false;
+  // 先拿掉「11:30」這種時間，才不會被當成「菜名：心得」
+  var dish = lines.filter(function (x) { x = x.replace(LL_TIME, ''); return LL_DISH.test(x) || /^(白飯|糙米|主食|主菜|副菜|湯品|青菜|蔬菜|甜湯|水果|點心)/.test(x); }).length;
+  if (!dish && /簽到|簽名|補簽|排班|輪值|提醒|入校/.test(head)) return false;   // 試菜的行政通知
+  var kw = /試菜|試吃|試餐/.test(head), dated = LL_DATE.test(first), cls = LL_CLS.test(first), multi = lines.length >= 2;
+  return (kw && dish >= 1) || (kw && dated && multi) || (kw && cls && lines.length >= 3) || dish >= 3 || (dated && multi && (dish >= 1 || lines.length >= 4));
+}
+// 回報裡寫的日期（例如「12/18」「115/11/20」「2026/11/12」），和傳訊息的日子差太多就不採用
+function llDate_(t, evDay) {
+  var head = String(t || '').split('\n').slice(0, 3).join(' ');
+  var y = Number(evDay.slice(0, 4)), m, d, r;
+  if ((r = head.match(/(?:(\d{3,4})\s*[\/／.年]\s*)?(\d{1,2})\s*[\/／.月]\s*(\d{1,2})/))) { m = Number(r[2]); d = Number(r[3]); }
+  if (!m || m > 12 || !d || d > 31) return evDay;
+  var cand = [y - 1, y, y + 1].map(function (yy) { return yy + '-' + ('0' + m).slice(-2) + '-' + ('0' + d).slice(-2); });
+  var best = evDay, gap = 1e9;
+  cand.forEach(function (c) { var g = Math.abs(new Date(c + 'T12:00:00Z') - new Date(evDay + 'T12:00:00Z')) / 864e5; if (g < gap) { gap = g; best = c; } });
+  return gap <= 7 ? best : evDay;
+}
+// 寫的日期和傳訊息的日子不同時：看輪值班表決定；班表看不出來就先待審
+function llPickDate_(d, evDay, name, dutyOf) {
+  if (d === evDay) return { d: d, ok: true };
+  var wd = new Date(d + 'T12:00:00Z').getUTCDay();
+  if (d > evDay || wd === 0 || wd === 6) return { d: evDay, ok: true };   // 未來或週末不可能試菜：是打錯
+  var a = !!name && dutyOf(d).indexOf(name) >= 0, b = !!name && dutyOf(evDay).indexOf(name) >= 0;
+  if (a !== b) return { d: a ? d : evDay, ok: true };
+  return { d: d, ok: false };
+}
+// 對到名冊：內文的全名 > 內文的名字（後兩字）> 內文的班級 > LINE 顯示名稱。
+// sure=false 表示不確定（例如幫別班代貼、姓名和班級不符），要先待審；name 是建議人選。
+function llWho_(t, disp, ros, duty) {
+  var txt = llLines_(t).slice(0, 5).filter(function (x, i) { return i < 2 || /試菜|試吃|試餐|家代/.test(x); }).join(' ');
+  var cls = (txt.match(LL_CLS) || [])[1] || '';
+  var inCls = function (r) { return (String(r['班級']).match(/[1-6]\d\d/g) || []).indexOf(cls) >= 0; };
+  var hit = function (s) {
+    var full = ros.filter(function (r) { return r['姓名'] && s.indexOf(r['姓名']) >= 0; });
+    return full.length ? full : ros.filter(function (r) { var n = r['姓名']; return n && n.length >= 3 && s.indexOf(n.slice(-2)) >= 0; });
+  };
+  var res = function (r, sure, why) { return { name: r ? r['姓名'] : '', cls: cls && (!r || !sure || !inCls(r)) ? cls : (r ? r['班級'] : ''), sure: !!r && sure, why: why || '' }; };
+  var a = hit(txt); if (a.length > 1 && cls) { var n = a.filter(inCls); if (n.length) a = n; }
+  if (a.length === 1) return res(a[0], !cls || inCls(a[0]), '內文的姓名和班級對不起來');
+  if (a.length > 1) return res(null, false, '內文對到不只一位家代');
+  var b = hit(String(disp || '')), me = b.length === 1 ? b[0] : null;
+  if (!cls) return res(me, true, '名冊對不到人');
+  if (me && inCls(me)) return res(me, true);
+  var c = ros.filter(inCls), on = c.filter(function (r) { return (duty || []).indexOf(r['姓名']) >= 0; });
+  var one = c.length === 1 ? c[0] : on.length === 1 ? on[0] : null;
+  if (me) return res(one, false, '傳訊息的人不是 ' + cls + ' 的家代，可能是代貼');
+  return res(one, true, c.length > 1 ? '這班有兩位家代' : '名冊對不到人');
+}
+
+// 公開前去識別：拿掉開頭的「日期／班級／姓名／試菜」標頭行，內文裡的家代姓名、班級號碼也拿掉（前台只顯示年級）
+var LL_HEAD = /試菜|試吃|試餐|家代|回報|填寫人|補記錄|補登/;
+var LL_DATE2 = /\d{1,2}\s*月\s*\d{1,2}/;
+function llClean_(t, names) {
+  var s = String(t || '').replace(/\r/g, '');
+  (names || []).filter(function (n) { return n && n.length >= 2; }).sort(function (a, b) { return b.length - a.length; }).forEach(function (n) {
+    s = s.split(n).join(''); if (n.length >= 3) s = s.split(n.slice(-2)).join('');
+  });
+  // 100、200 這種整百不是班級；後面接單位（分、克、大卡、元、人…）的是數量，都要留著
+  s = s.replace(/^\s*\(right\)\s*/gm, '').replace(/(^|[^\d.\/／\-])[1-6](?:0[1-9]|1[0-2])(?:\s*[\/／]\s*[1-6](?:0[1-9]|1[0-2]))?(?!\d|[ \t]*(?:[.:：％%度元克卡]|大卡|公克|毫升|cc|ml|g(?![a-z])|kcal|分(?!享|量)|人(?!員)))/gi, '$1');
+  var out = [], head = true;
+  s.split('\n').forEach(function (ln) {
+    var x = ln.trim();
+    if (head) {
+      if (!x) return;
+      var dateOnly = /^[\d\s\/／.年月日（）()\-一二三四五六日~～:：、，,]+$/.test(x);
+      var dish = /[：:]\s*\S{4,}/.test(x.replace(/時間\s*\d{1,2}\s*[:：]\s*\d{2}/, '').replace(/試菜人員\s*[:：].*/, ''));
+      if (dateOnly || (LL_HEAD.test(x) && !dish && (x.length <= 16 || LL_DATE.test(x) || LL_DATE2.test(x)))) return;
+      if (/家代.{0,4}試[菜吃餐][\s，,。]*(?:時間[\s\d:：，,。]*)?$/.test(x)) return;   // 「○○班家代小明試菜，時間11:40。」
+      if (/^[（(]?[）)]?\s*供[菜餐]廠商/.test(x)) { out.push(ln); return; }   // 廠商這行保留，後面還可能有標頭
+      head = false;
+    }
+    out.push(ln);
+  });
+  return out.join('\n').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+}
+function llAuto_() { return PropertiesService.getScriptProperties().getProperty('LINE_AUTO_LUNCH') === '1'; }
+
+function lineLunchEvent_(ev) {
+  var m = ev.message, uid = ev.source.userId || '', ts = ev.timestamp, day = Utilities.formatDate(new Date(ts), TZ, 'yyyy-MM-dd');
+  if (m.type === 'image') {
+    var url = llSavePhoto_(m.id, day); if (!url) return;
+    lock_(function () {
+      var t = llTbl_(), rows = rows_(t);
+      // 回報之後才傳的照片：附到這個人 30 分鐘內的那筆回報
+      var rec = rows.filter(function (r) { return r['使用者'] === uid && r['紀錄ID'] && ts - Number(r['時間']) <= LL_WIN && ts >= Number(r['時間']) && r['類型'] === 'text'; }).pop();
+      var rid = rec ? llAttach_(rec['紀錄ID'], [url]) : '';
+      add_(t, { '訊息ID': m.id, '時間': String(ts), '使用者': uid, '顯示名稱': '', '類型': 'image', '照片連結': url, '紀錄ID': rid });
+    });
+    return;
+  }
+  if (m.type !== 'text') return;
+  if (!llIsTrial_(m.text)) { llSupplement_(m.text, uid, ts, m.id); return; }   // 不是試菜回報：只看是不是剛剛那則的補充，其他不保存
+  var disp = lineName_(ev.source.groupId, uid);
+  lock_(function () {
+    var ros = rows_(tbl_(S_ROS, ROS_COLS)).filter(function (r) { return r['啟用'] !== '否'; });
+    var sch = rows_(tbl_(S_SCH, SCH_COLS)), dutyOf = function (dd) { return sch.filter(function (x) { return ds_(x['日期']) === dd; }).map(function (x) { return x['姓名']; }); };
+    var wd = llDate_(m.text, day), who = llWho_(m.text, disp, ros, dutyOf(day).concat(wd === day ? [] : dutyOf(wd)));
+    var pd = llPickDate_(wd, day, who.name, dutyOf), d = pd.d;
+    var rt = tbl_(S_REC, REC_COLS), recs = rows_(rt), t = llTbl_(), rows = rows_(t);
+    var note = 'LINE 小幫手（顯示名稱：' + String(disp || '未知').slice(0, 30) + '）';
+    // 同一人同一天又貼一次（多半是修正）：以後面那則為準
+    var mineIds = rows.filter(function (r) { return r['使用者'] === uid && r['紀錄ID'] && r['類型'] === 'text'; }).map(function (r) { return r['紀錄ID']; });
+    var same = recs.filter(function (r) { return mineIds.indexOf(r['ID']) >= 0 && ds_(r['日期']) === d && (r['狀態'] === '待審' || r['狀態'] === '已發布') && r['來源'] === 'LINE小幫手' &&
+      (r['姓名'] && who.name ? r['姓名'] === who.name : (!r['班級'] || !who.cls || r['班級'] === who.cls)); });   // 幫不同家代代貼的不算修正
+    var live = same.filter(function (r) { return r['狀態'] === '已發布'; }).pop(), wait = same.filter(function (r) { return r['狀態'] === '待審'; }).pop();
+    var text = llClean_(m.text, ros.map(function (r) { return r['姓名']; })).slice(0, 2000), blank = !text;
+    var pub = llAuto_() && who.sure && pd.ok && !blank, rid;   // 人、日期都確定才直接上線
+    var why = blank ? '只有標題，沒有內容' : !who.name || !who.sure ? who.why + '，請確認「家代」是誰' : !pd.ok ? '寫的日期（' + d + '）和傳訊息的日子（' + day + '）不同，請確認日期' : '';
+    var pre = rows.filter(function (r) { return r['使用者'] === uid && r['類型'] === 'image' && !r['紀錄ID'] && Number(r['時間']) <= ts && ts - Number(r['時間']) <= LL_PRE; });
+    var addPre = function (id) { if (!pre.length) return; id = llAttach_(id, pre.map(function (r) { return r['照片連結']; })) || id; pre.forEach(function (r) { set_(t, r._r, { '紀錄ID': id }); }); };
+    if (blank && (live || wait)) { addPre((wait || live)['ID']); return; }   // 只重貼標題：原本的內容照舊，不能被清空
+    var old = pub ? live || wait : wait, whoIs = { '姓名': who.name, '班級': who.cls, '年級': gradeOf_(who.cls) };
+    if (old) {
+      var o = { '試菜內容': text, '填報時間': now_(), '審核備註': note + '（已用後來的修正版取代）' + (old['取代ID'] && !pub ? '：' + LL_REV : '') + (why ? '：' + why : '') };
+      if (old['狀態'] === '待審' && pub) { o['狀態'] = '已發布'; o['審核時間'] = now_(); }
+      if (old['狀態'] === '待審' && who.name && (pub || !old['姓名'])) Object.assign(o, whoIs);
+      set_(rt, old._r, o); rid = old['ID'];
+      if (pub && live && wait && wait['取代ID'] === live['ID']) llCloseRev_(rt, wait, live);   // 等審核的修正版已經用不到了
+      else if (pub && old === wait && old['取代ID']) { llMergeRev_(rt, rid); rid = (recById_(rt, rid)['狀態'] === '隱藏' ? old['取代ID'] : rid); }
+    } else if (live) {   // 已上線的不直接蓋掉：另存一筆待審的修正版，核可後才取代
+      rid = llRevise_(rt, live, Object.assign({ '試菜內容': text }, who.name ? whoIs : {}), note + '：' + LL_REV + (why ? '：' + why : ''));
+    } else {
+      rid = id_();
+      add_(rt, Object.assign({ 'ID': rid, '日期': d, '填報時間': now_(), '試菜內容': text,
+        '照片連結': '', '狀態': pub ? '已發布' : '待審', '審核時間': pub ? now_() : '', '來源': 'LINE小幫手',
+        '審核備註': note + (pub ? '：已自動上線' : why ? '：' + why : '') }, whoIs));
+    }
+    // 回報之前先傳的照片（同一人、30 分鐘內、還沒附到別筆）
+    addPre(rid); llDays[d] = 1;
+    add_(t, { '訊息ID': m.id, '時間': String(ts), '使用者': uid, '顯示名稱': '', '類型': 'text', '照片連結': '', '紀錄ID': rid });
+    lineStat_({ lastRec: now_() + ' ' + d + ' ' + (who.name || who.cls || '未對到名冊') + (pub ? '（已自動上線）' : '（待審' + (why ? '：' + why : '') + '）') });
+  });
+}
+// 回報後 60 分鐘內，同一人傳「補充／更正…」開頭的訊息：接到那筆紀錄後面
+function llSupplement_(text, uid, ts, mid) {
+  var x = String(text || '').trim(), mm = x.match(/^(?:補充|更正|修正|補記|另外補充|再補充)\s*[:：]?\s*([\s\S]{4,})$/);
+  if (!mm) return;
+  lock_(function () {
+    var rows = rows_(llTbl_()), rec = rows.filter(function (r) { return r['使用者'] === uid && r['紀錄ID'] && r['類型'] === 'text' && ts >= Number(r['時間']) && ts - Number(r['時間']) <= LL_PRE; }).pop();
+    if (!rec) return;
+    var rt = tbl_(S_REC, REC_COLS), r = recById_(rt, rec['紀錄ID']);
+    if (!r || r['來源'] !== 'LINE小幫手' || r['狀態'] === '隱藏') return;
+    var add = llClean_(mm[1], rows_(tbl_(S_ROS, ROS_COLS)).map(function (q) { return q['姓名']; }));
+    var rid = r['ID'], base = r;
+    if (r['狀態'] === '已發布' && !llAuto_()) { rid = llRevise_(rt, r, {}, 'LINE 小幫手：家代傳了補充，' + LL_REV); base = recById_(rt, rid); }   // 設成「一律待審」時，補充也要先審
+    set_(rt, base._r, { '試菜內容': (String(base['試菜內容'] || '') + '\n\n補充：' + add).slice(0, 2000) });
+    add_(llTbl_(), { '訊息ID': mid || '', '時間': String(ts), '使用者': uid, '顯示名稱': '', '類型': 'supp', '照片連結': '', '紀錄ID': rid });
+  });
+}
+// 在 LINE 收回訊息：回報就從網站拿掉（改成「隱藏」）、照片就移除、補充就退回待審讓幹部看
+function lineLunchUnsend_(ev) {
+  var mid = String((ev.unsend || {}).messageId || ''); if (!mid) return;
+  lock_(function () {
+    var t = llTbl_(), rows = rows_(t), x = rows.filter(function (r) { return String(r['訊息ID']) === mid; }).pop(); if (!x) return;
+    var rt = tbl_(S_REC, REC_COLS), r = x['紀錄ID'] ? recById_(rt, x['紀錄ID']) : null; if (r && r['來源'] !== 'LINE小幫手') r = null;
+    if (x['類型'] === 'image') {
+      if (r) set_(rt, r._r, { '照片連結': String(r['照片連結'] || '').split(',').filter(function (u) { return u && u !== x['照片連結']; }).join(',') });
+      trashPhotos_(x['照片連結']); t.sh.deleteRow(x._r); return;
+    }
+    if (!r) return;
+    if (x['類型'] === 'supp') { if (r['狀態'] === '待審' || r['狀態'] === '已發布') set_(rt, r._r, { '狀態': '待審', '審核備註': '家代收回了「補充」，請刪掉那段再核可' }); return; }   // 幹部已下架、退回的維持原狀
+    var last = rows.filter(function (q) { return q['紀錄ID'] === x['紀錄ID'] && q['類型'] === 'text'; }).pop();
+    if (last && last._r !== x._r) return;   // 收回的是舊版，後來已經有修正版
+    // 由補充、照片產生的修正版（沒有自己的訊息）內容也是這一則，要一起拿掉
+    var gone = [r['ID']];
+    rows_(rt).forEach(function (q) { if (q['取代ID'] === r['ID'] && q['狀態'] === '待審' && !rows.some(function (y) { return y['紀錄ID'] === q['ID'] && y['類型'] === 'text'; })) gone.push(q['ID']); });
+    gone.forEach(function (id) { set_(rt, recById_(rt, id)._r, { '狀態': '隱藏', '照片連結': '', '審核備註': '家代已在 LINE 收回這則回報' }); });
+    // 照片先放開，家代重貼時會再附上（沒重貼的兩天後清掉）
+    rows.forEach(function (q) { if (gone.indexOf(q['紀錄ID']) >= 0 && q['類型'] === 'image') set_(t, q._r, { '紀錄ID': '' }); });
+    set_(t, x._r, { '紀錄ID': '' });
+  });
+}
+// ---- 修正版：已上線的紀錄又有改動、但不能直接公開時，另存一筆待審（「取代ID」指向原本那筆），核可後併回去 ----
+var LL_REV = '這是修正版，核可後會取代已上線的那筆';
+function llRevise_(rt, live, change, note) {   // 已經有等審核的修正版就改那一筆；回傳修正版的 ID。照片只放新的，舊的留在原本那筆
+  var w = rows_(rt).filter(function (q) { return q['取代ID'] === live['ID'] && q['狀態'] === '待審'; }).pop();
+  var o = Object.assign({ '填報時間': now_(), '審核備註': note }, change);
+  if (w) { set_(rt, w._r, o); return w['ID']; }
+  var rid = id_();
+  add_(rt, Object.assign({ 'ID': rid, '日期': ds_(live['日期']), '姓名': live['姓名'], '班級': live['班級'], '年級': live['年級'], '代班': live['代班'], '試菜內容': live['試菜內容'],
+    '照片連結': '', '狀態': '待審', '來源': 'LINE小幫手', '取代ID': live['ID'] }, o));
+  return rid;
+}
+function llMergeRev_(rt, revId) {   // 修正版核可了：內容併回原本那筆。原本那筆已下架或刪除時，修正版自己上線
+  var w = recById_(rt, revId), live = w && recById_(rt, w['取代ID']); if (!w) return;
+  if (!live || live['狀態'] !== '已發布') { set_(rt, w._r, { '取代ID': '' }); return; }
+  var o = { '日期': ds_(w['日期']), '試菜內容': w['試菜內容'], '填報時間': w['填報時間'], '審核時間': now_(), '審核備註': '' };
+  if (w['姓名']) { o['姓名'] = w['姓名']; o['班級'] = w['班級']; o['年級'] = w['年級']; o['代班'] = w['代班']; }
+  set_(rt, live._r, o); llCloseRev_(rt, w, live);
+}
+function llCloseRev_(rt, w, live) {   // 修正版收尾：照片與 LINE 訊息改掛到原本那筆，修正版隱藏
+  w = recById_(rt, w['ID']); live = recById_(rt, live['ID']);
+  var have = String(live['照片連結'] || '').split(',').filter(Boolean);
+  String(w['照片連結'] || '').split(',').filter(Boolean).forEach(function (u) { if (have.indexOf(u) < 0) have.push(u); });
+  set_(rt, live._r, { '照片連結': have.join(',') });
+  set_(rt, w._r, { '狀態': '隱藏', '照片連結': '', '審核備註': '修正版已併入原本的紀錄', '取代ID': '' });
+  var t = llTbl_(); rows_(t).forEach(function (q) { if (q['紀錄ID'] === w['ID']) set_(t, q._r, { '紀錄ID': live['ID'] }); });
+}
+function llAttach_(rid, urls) {
+  var rt = tbl_(S_REC, REC_COLS), r = recById_(rt, rid);
+  if (!r || (r['狀態'] !== '待審' && !(r['狀態'] === '已發布' && r['來源'] === 'LINE小幫手'))) return '';
+  if (r['狀態'] === '已發布' && !llAuto_()) { rid = llRevise_(rt, r, {}, 'LINE 小幫手：家代補傳了照片，' + LL_REV); r = recById_(rt, rid); }   // 設成「一律待審」時，照片也要先審
+  var have = String(r['照片連結'] || '').split(',').filter(Boolean);
+  urls.forEach(function (u) { if (have.indexOf(u) < 0) have.push(u); });
+  set_(rt, r._r, { '照片連結': have.join(',') });
+  return rid;
+}
+function llSavePhoto_(mid, day) {
+  var res = lineApi_('/v2/bot/message/' + mid + '/content', true);
+  if (res.getResponseCode() !== 200) { lineStat_({ lastErr: new Date().toISOString() + ' 照片下載失敗 ' + res.getResponseCode() }); return ''; }
+  var it = DriveApp.getFoldersByName(PHOTO_FOLDER), folder = it.hasNext() ? it.next() : DriveApp.createFolder(PHOTO_FOLDER);
+  var f = folder.createFile(res.getBlob().setName(day + '-line-' + mid + '.jpg'));
+  try { f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+  return 'https://drive.google.com/thumbnail?id=' + f.getId() + '&sz=w800';
+}
+// 每天清理：兩天前的暫存列刪掉；沒附到任何紀錄的照片（例如聊天時傳的）丟進垃圾桶
+function cleanupLineLunch_() {
+  lock_(function () {
+  var t = llTbl_(), rows = rows_(t), cut = Date.now() - 2 * 864e5;
+  for (var i = rows.length - 1; i >= 0; i--) {
+    var r = rows[i]; if (Number(r['時間']) >= cut) continue;
+    if (r['類型'] === 'image' && !r['紀錄ID']) trashPhotos_(r['照片連結']);
+    t.sh.deleteRow(r._r);
+  }
+  });
+}
+// ---- LINE-LUNCH-END ----
+
+const OPS = { line_info: lineInfo_, line_save: lineSave_, line_off: lineOff_, line_group: lineGroupSet_, line_auto: lineAutoSet_, line_check: lineCheck_,
+  state: state_, status: status_, menu_test: menuGet_, menu_get: menuGet_, approve: approve_, rec_status: recStatus_, rec_update: recUpdate_, rec_delete: recDelete_, rec_add: recAdd_,
   menu_set: menuSet_, issue_save: issueSave_, issue_delete: issueDelete_, rs_import: rsImport_, rep_set: repSet_, rep_reset_all: repResetAll_, migrate_v2: migrateV2_,
   rec_bulk: recBulk_, issue_batch: issueBatch_, issue_merge: issueMerge_, issue_unmerge: issueUnmerge_, sch_save: schSave_, rep_add: repAdd_, rep_delete: repDelete_ };
-const READ_ONLY = { state: 1, status: 1 };
+const READ_ONLY = { state: 1, status: 1, line_info: 1, line_check: 1 };   // 不必鎖試算表的操作
 
 function doGet(e) {
   const p = (e && e.parameter) || {};
@@ -566,6 +946,7 @@ function doGet(e) {
   return out_({ ok: true, version: VERSION });
 }
 function doPost(e) {
+  if (e && e.parameter && e.parameter.key) return lineWebhook_(e);   // LINE 送來的訊息（網址帶 ?key=）
   try {
     const b = JSON.parse(e.postData.contents);
     photoErr_ = [];
