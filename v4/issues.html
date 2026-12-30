@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>議題｜東門國小家長會</title>
+<meta name="description" content="東門國小家代提出的問題與學校、家長會的回覆，依類別整理、可搜尋。">
+<meta property="og:title" content="議題｜東門國小家長會">
+<meta property="og:description" content="家代提出的問題與學校、家長會的回覆，一次查清楚。">
+<meta name="theme-color" content="#fff8ef">
+<link rel="icon" href="img/icon-192.png">
+<link rel="apple-touch-icon" href="img/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://drive.google.com">
+<link rel="stylesheet" href="style.css?v=4.0.0">
+<link rel="stylesheet" href="css/site.css?v=4.0.0">
+<link rel="stylesheet" href="css/theme.css?v=4.0.0">
+</head>
+<body>
+<div class="ban"><img src="img/banner.jpg" fetchpriority="high" alt="115東門國小學生家長會"></div>
+<header class="top">
+  <div class="wrap top-row">
+    <nav class="site-nav" id="siteNav" aria-label="網站導覽"></nav>
+    <div class="search">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/></svg>
+      <label for="q" class="sr-only">搜尋提問</label>
+      <input id="q" type="search" placeholder="搜尋：湯、保溫、接送、志工…" autocomplete="off" enterkeyhint="search">
+    </div>
+    <span class="updated" id="updated">議題專區</span>
+  </div>
+</header>
+
+<section class="wrap hero" aria-label="議題">
+  <div class="hero-card iss-hero">
+    <div class="hero-text">
+      <p class="hero-date">議題專區</p>
+      <h1 class="hero-title">大家問過的事，這裡都查得到</h1>
+      <p class="hero-sub">家代反映的問題，由家長會整理後公開，附上學校或家長會的回覆。提問人姓名與班級不會公開。</p>
+    </div>
+    <div class="hero-stats" id="issStats"></div>
+  </div>
+</section>
+
+<div class="wrap iss-layout">
+  <aside class="iss-side">
+    <div class="side-card">
+      <h2 class="side-h">問題類別</h2>
+      <div id="catList" class="cat-list"></div>
+    </div>
+    <div class="side-card how">
+      <h2 class="side-h">我是家代，怎麼提問？</h2>
+      <p>請掃描家長會發給您的<b>專屬 QR Code</b>（或點個人連結）。可以附照片，之後也能看到處理進度與回覆。</p>
+      <p class="muted">一般家長有問題，請先跟班上的家代說，由家代統一反映。</p>
+    </div>
+  </aside>
+
+  <main class="iss-main">
+    <div id="subRow" class="chips-scroll sub-row" hidden></div>
+    <div class="iss-tools">
+      <div class="seg" role="group" aria-label="處理進度" id="stSeg"></div>
+      <label class="sort"><span class="sr-only">排序</span>
+        <select id="sort"><option value="new">最新</option><option value="asks">最多人問</option><option value="reply">最近回覆</option></select>
+      </label>
+    </div>
+    <div id="relNote" class="rel-note" hidden></div>
+    <p class="muted" id="count" role="status"></p>
+    <div id="issues"></div>
+  </main>
+</div>
+
+<section class="wrap site-links" id="siteLinks" aria-label="相關網站"></section>
+<footer class="wrap site-foot" id="siteFoot"></footer>
+<script src="js/config.js?v=4.0.0"></script>
+<script src="js/common.js?v=4.0.0"></script>
+<script src="shared.js?v=4.0.0"></script>
+<script src="issues.js?v=4.0.0"></script>
+</body>
+</html>

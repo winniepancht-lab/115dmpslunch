@@ -1,0 +1,15 @@
+{
+  "name": "dongmen-lunch",
+  "version": "4.0.0",
+  "private": true,
+  "description": "東門國小家長會：營養午餐試菜紀錄、議題（家代提問）與 LINE 試菜小幫手",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node apps-script/build.mjs",
+    "test": "node --test test/*.test.js",
+    "dev": "node apps-script/dev/fake-gas.mjs"
+  }
+}

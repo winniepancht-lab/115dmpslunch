@@ -1,0 +1,209 @@
+// 各頁共用的工具：導覽、相關網站、頁尾、日期、預覽視窗
+(function () {
+  const WD = ['日', '一', '二', '三', '四', '五', '六'];
+
+  function taipeiToday() {
+    const q = new URLSearchParams(location.search).get('today'); // 測試用：?today=2026-12-09
+    if (q && /^\d{4}-\d{2}-\d{2}$/.test(q)) return q;
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  }
+  // 只拿來算日期：一律用 UTC，手機在哪個時區看到的日期都一樣
+  const toDate = (s) => new Date(s + 'T00:00:00Z');
+  const days = (a, b) => Math.round((toDate(b) - toDate(a)) / 86400000);
+  const wd = (s) => WD[toDate(s).getUTCDay()];
+  const md = (s) => { const d = toDate(s); return (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + '（' + wd(s) + '）'; };
+  const gradeText = (g) => (!g || !g.length ? '全校' : g.map((x) => '一二三四五六'[x - 1]).join('、') + '年級');
+
+  function store(key, val) {
+    try {
+      if (val === undefined) return JSON.parse(localStorage.getItem('dm:' + key));
+      localStorage.setItem('dm:' + key, JSON.stringify(val));
+    } catch (e) { return null; }
+  }
+
+  const GAS = () => (window.CONFIG || {}).GAS_URL;
+  // 議題、網站設定：即時向後台讀（存檔後重新整理就看得到）
+  async function liveJson(api) {
+    if (!GAS()) throw new Error('還沒設定後台網址');
+    const r = await fetch(GAS() + '?api=' + api + '&t=' + Date.now()); const j = await r.json();
+    if (!j || j.error || j.status) throw new Error((j && (j.error || j.message)) || '讀取失敗');
+    return j;
+  }
+
+  const homeUrl = () => location.href.replace(/[^/]*([?#].*)?$/, '');
+  // 相關網站：後台「網站連結」設定，讀不到時用預設
+  const DEFAULT_LINKS = [
+    { name: '學校官網', url: 'https://www.tmps.tp.edu.tw/nss/p/index', note: '東門國小校園資訊網' },
+    { name: '家長會官網', url: 'https://uschoolnet.ai/pa/3', note: '家長會公告、募款、檔案' },
+    { name: '教育部校園食材登錄平台', url: 'https://fatraceschool.k12ea.gov.tw/frontend/search.html?school=353606', note: '東門國小每日官方菜單與食材來源' },
+  ];
+  let sitePromise = null;
+  function loadSite() {
+    if (!sitePromise) sitePromise = liveJson('site', 'site.json').catch(() => ({}))
+      .then((d) => ({ links: d.links && d.links.length ? d.links : DEFAULT_LINKS, credit: d.credit || '115 學年度 東門國小家長會 製作', contact: d.contact || '', version: d.version || '' }));
+    return sitePromise;
+  }
+  const LINK_ICON = { 學校官網: '🏫', 家長會官網: '🤝', 學校粉絲頁: '📘', 家長會粉絲頁: '📘', 試菜網: '🍱', 教育部校園食材登錄平台: '🥗' };
+  function renderLinks(box) {
+    if (!box) return;
+    loadSite().then(({ links }) => {
+      box.replaceChildren();
+      const h = document.createElement('h2'); h.className = 'links-h'; h.textContent = '相關網站'; box.append(h);
+      const grid = document.createElement('div'); grid.className = 'links-grid';
+      links.filter((l) => /^https?:\/\//.test(l.url) && !/115dmpa?slunch/.test(l.url)).forEach((l) => {
+        const a = document.createElement('a'); a.className = 'site-link'; a.href = l.url; a.target = '_blank'; a.rel = 'noopener';
+        const ic = document.createElement('span'); ic.className = 'site-link-ic'; ic.setAttribute('aria-hidden', 'true'); ic.textContent = LINK_ICON[l.name] || (/facebook|fb\.com/.test(l.url) ? '📘' : '🔗');
+        const t = document.createElement('span'); t.className = 'site-link-t';
+        const b = document.createElement('b'); b.textContent = l.name; t.append(b);
+        if (l.note) { const n = document.createElement('small'); n.textContent = l.note; t.append(n); }
+        a.append(ic, t); grid.append(a);
+      });
+      box.append(grid);
+    });
+  }
+  // 各頁共用的上方導覽
+  // 各頁共用的上方導覽：每一格寫清楚「是什麼」，手機上排成一列三格
+  const NAV = [
+    ['./', 'lunch', '🍱', '午餐試菜', '試菜紀錄'],
+    ['issues.html', 'issues', '🙋', '議題', '提問與回覆'],
+    ['week.html', 'weekly', '📅', '週報', '試菜・議題'],
+  ];
+  function renderNav(box, cur) {
+    if (!box) return;
+    box.classList.add('site-nav2');
+    NAV.forEach(([href, k, ic, label, sub]) => {
+      const a = document.createElement('a'); a.href = href; a.className = 'nav-a';
+      const i = document.createElement('span'); i.className = 'nav-ic'; i.textContent = ic; i.setAttribute('aria-hidden', 'true');
+      const t = document.createElement('span'); t.className = 'nav-t'; t.textContent = label;
+      const s2 = document.createElement('span'); s2.className = 'nav-s'; s2.textContent = sub;
+      a.append(i, t, s2);
+      if (k === cur || (cur === 'week' || cur === 'askweek') && k === 'weekly') a.setAttribute('aria-current', 'page');
+      box.append(a);
+    });
+  }
+  // 試菜週報、議題週報上方的切換
+  function weekSwitch(box, cur) {
+    if (!box) return;
+    box.className = 'week-switch'; box.setAttribute('role', 'tablist');
+    [['week.html', 'week', '🍱 試菜週報', '菜色與照片'], ['ask-week.html', 'askweek', '🙋 議題週報', '提問與回覆']].forEach(([href, k, label, sub]) => {
+      const a = document.createElement('a'); a.href = href; a.setAttribute('role', 'tab');
+      if (k === cur) a.setAttribute('aria-selected', 'true');
+      const b = document.createElement('b'); b.textContent = label; const sm = document.createElement('small'); sm.textContent = sub;
+      a.append(b, sm); box.append(a);
+    });
+  }
+  // 文字裡的網址變成短連結（只顯示網站名稱），長網址不會把版面撐破
+  function linkify(node, text) {
+    String(text || '').split(/(https?:\/\/[^\s，。、）)」]+)/).forEach((part) => {
+      if (/^https?:\/\//.test(part)) {
+        const a = document.createElement('a'); a.href = part; a.target = '_blank'; a.rel = 'noopener'; a.className = 'auto-link';
+        let host = ''; try { host = new URL(part).hostname.replace(/^www\./, ''); } catch (e) {}
+        a.textContent = (/tmps\.tp\.edu\.tw/.test(host) ? '學校官網' : host || '連結') + ' ↗';
+        node.append(a);
+      } else if (part) node.append(part);
+    });
+    return node;
+  }
+
+  // 頁尾的最後更新時間（首頁讀到資料後填入；頁尾先畫好或後畫好都可以）
+  let updatedText = '';
+  function setUpdated(d) {
+    const p = {}; new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).forEach((x) => { p[x.type] = x.value; });
+    updatedText = '｜最後更新：' + p.year + '/' + p.month + '/' + p.day + ' ' + p.hour + ':' + p.minute;
+    const s = document.getElementById('footUpdated'); if (s) s.textContent = updatedText;
+  }
+
+  // 頁尾：製作資訊、聯絡方式（後台「網站設定」可以改）
+  function renderFooter(box) {
+    if (!box) return;
+    loadSite().then((d) => {
+      box.replaceChildren();
+      const p1 = document.createElement('p'); p1.className = 'credit'; p1.textContent = d.credit; box.append(p1);
+      if (d.contact) {
+        const p2 = document.createElement('p'); p2.className = 'contact';
+        String(d.contact).split(/(https?:\/\/[^\s，、]+|[\w.+-]+@[\w-]+\.[\w.-]+)/).forEach((part) => {
+          if (/^https?:\/\//.test(part)) { const a = document.createElement('a'); a.href = part; a.target = '_blank'; a.rel = 'noopener'; a.textContent = part.replace(/^https?:\/\//, '').replace(/\/$/, ''); p2.append(a); }
+          else if (/@/.test(part) && /^[\w.+-]+@/.test(part)) { const a = document.createElement('a'); a.href = 'mailto:' + part; a.textContent = part; p2.append(a); }
+          else p2.append(part);
+        });
+        box.append(p2);
+      }
+      const p3 = document.createElement('p'); p3.className = 'muted';
+      p3.append('試菜紀錄由家長代表填寫、家長會整理');
+      const upd = document.createElement('span'); upd.id = 'footUpdated'; upd.textContent = updatedText; p3.append(upd);
+      p3.append(document.createElement('br'), '內容為家長代表的個人感受與家長會整理的摘要，非官方檢驗結果。　');
+      p3.append('v' + ((window.CONFIG || {}).VERSION || ''));
+      box.append(p3);
+    });
+  }
+  // 一次畫好各頁共用的導覽、相關網站、頁尾
+  function chrome(cur) {
+    const $ = (id) => document.getElementById(id);
+    renderNav($('siteNav'), cur); renderLinks($('siteLinks')); renderFooter($('siteFoot'));
+    if ($('weekSwitch')) weekSwitch($('weekSwitch'), cur);
+  }
+
+  // ---------- 預覽視窗：圖片、影片、PDF／PPT 直接在頁面裡看 ----------
+  // 影片：先用縮圖判斷直式或橫式，播放框跟著影片比例，不會變成一小條；關閉時停止播放。
+  // 手機上 Google 雲端的內嵌播放器常常卡，所以下方一定附「用 Google 雲端開啟」（會開雲端 App 播放，比較順）。
+  let viewer = null;
+  function ensureViewer() {
+    if (viewer) return viewer;
+    viewer = document.createElement('dialog'); viewer.className = 'viewer'; viewer.setAttribute('aria-labelledby', 'viewerTitle');
+    viewer.innerHTML = '<div class="viewer-head"><h2 id="viewerTitle"></h2><a class="viewer-open" id="viewerOpen" target="_blank" rel="noopener">用 Google 雲端開啟 ↗</a><button type="button" class="icon-btn" id="viewerClose" aria-label="關閉">✕</button></div><div class="viewer-body" id="viewerBody"></div><p class="viewer-tip" id="viewerTip" hidden></p>';
+    document.body.append(viewer);
+    viewer.querySelector('#viewerClose').onclick = () => viewer.close();
+    viewer.addEventListener('close', () => { if (viewer.open) return; viewer.querySelector('#viewerBody').replaceChildren(); document.body.classList.remove('lock'); });
+    viewer.addEventListener('click', (e) => { if (e.target === viewer) viewer.close(); });
+    return viewer;
+  }
+  function openViewer(m, title) {
+    const v = ensureViewer(), body = v.querySelector('#viewerBody'), tip = v.querySelector('#viewerTip');
+    body.replaceChildren(); tip.hidden = true;
+    v.querySelector('#viewerTitle').textContent = title || (m.type === 'video' ? '影片' : m.type === 'file' ? (m.name || '附件') : '圖片');
+    v.querySelector('#viewerOpen').href = viewUrl(m.id);
+    if (m.type === 'image') {
+      const img = document.createElement('img'); img.className = 'viewer-img'; img.alt = m.cap || title || '附圖'; img.src = thumbUrl(m.id, 1600); img.referrerPolicy = 'no-referrer'; body.append(img);
+      if (m.cap) { tip.textContent = m.cap; tip.hidden = false; }
+    } else if (m.type === 'video') {
+      const box = document.createElement('div'); box.className = 'viewer-video';
+      const f = document.createElement('iframe'); f.className = 'viewer-frame video'; f.title = title || '影片'; f.allow = 'autoplay; fullscreen'; f.setAttribute('allowfullscreen', ''); f.loading = 'eager';
+      const wait = document.createElement('div'); wait.className = 'viewer-wait'; wait.textContent = '影片載入中…';
+      box.append(wait, f); body.append(box);
+      const fit = (w, h) => { const r = w && h ? w / h : 16 / 9; box.style.setProperty('--ar', r); box.classList.toggle('portrait', r < 1); };
+      const probe = new Image(); probe.referrerPolicy = 'no-referrer';
+      probe.onload = () => fit(probe.naturalWidth, probe.naturalHeight); probe.onerror = () => fit(16, 9);
+      probe.src = thumbUrl(m.id, 400); fit(16, 9);
+      f.onload = () => wait.remove();
+      f.src = previewUrl(m.id);
+      tip.textContent = '播放不順或一直轉圈：按右上「用 Google 雲端開啟」，手機會用雲端硬碟 App 播放，比較順。剛上傳的影片要等雲端處理幾分鐘才看得到。'; tip.hidden = false;
+    } else {
+      const f = document.createElement('iframe'); f.className = 'viewer-frame'; f.src = previewUrl(m.id); f.title = title || '預覽'; body.append(f);
+    }
+    if (v.showModal) { v.showModal(); document.body.classList.add('lock'); } else window.open(viewUrl(m.id), '_blank');
+  }
+
+  const lineShareUrl = (text) => 'https://line.me/R/share?text=' + encodeURIComponent(text);
+
+  // Google 雲端硬碟的圖片影片（檔案設為「知道連結的人可以檢視」）
+  const okId = (id) => /^[\w-]{10,}$/.test(String(id || ''));
+  const thumbUrl = (id, w) => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w' + (w || 600);
+  const viewUrl = (id) => 'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view';
+  const previewUrl = (id) => 'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/preview';
+
+  // 列印：主畫面 App（iPhone「加入主畫面」）、LINE／FB 內建瀏覽器不支援列印，改提示用瀏覽器開啟
+  function printPage() {
+    const ua = navigator.userAgent, inApp = /\bLine\/|FBAN|FBAV|Instagram/i.test(ua), stand = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    if (!inApp && !stand && typeof window.print === 'function') { try { window.print(); return; } catch (e) { /* 改用下面的提示 */ } }
+    let d = document.getElementById('printHelp');
+    if (!d) { d = document.createElement('dialog'); d.id = 'printHelp'; d.className = 'print-help'; document.body.append(d); }
+    const url = location.href.replace(/[?&]openExternalBrowser=1/, '');
+    const ext = /\bLine\//i.test(ua) ? url + (url.includes('?') ? '&' : '?') + 'openExternalBrowser=1' : url;
+    d.innerHTML = `<h3>🖨️ 這裡沒辦法直接列印</h3><p>${inApp ? 'LINE／Facebook 裡開的網頁不支援列印。' : '從主畫面打開的網站不支援列印。'}請用 Safari 或 Chrome 打開這一頁，再按「列印／存成 PDF」。<br><small>iPhone 也可以在 Safari 按「分享」→「列印」，用兩指放大預覽圖就能存成 PDF。</small></p>
+<p class="ph-btns"><a class="ph-go" href="${ext}" target="_blank" rel="noopener">用瀏覽器開啟</a><button type="button" class="ph-copy">複製網址</button><button type="button" class="ph-close">關閉</button></p>`;
+    d.querySelector('.ph-close').onclick = () => d.close();
+    d.querySelector('.ph-copy').onclick = (e) => { (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => { e.target.textContent = '✅ 已複製'; }, () => prompt('請複製這個網址', url)); };
+    d.showModal ? d.showModal() : d.setAttribute('open', '');
+  }
+  window.DM = { setUpdated, printPage, okId, thumbUrl, viewUrl, previewUrl, taipeiToday, days, wd, md, gradeText, store, lineShareUrl, loadSite, renderLinks, renderNav, renderFooter, chrome, homeUrl, liveJson, openViewer, linkify };
+})();
