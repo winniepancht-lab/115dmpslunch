@@ -3,7 +3,7 @@
 // 部署：部署 → 管理部署作業 → 鉛筆圖示 → 版本選「新版本」→ 部署（網址不變）。KEY 沿用原本的指令碼屬性。
 // 試算表「不要」發布到網路，也不要分享給別人；所有資料只由這支程式讀寫。
 
-const VERSION = '3.10.0';
+const VERSION = '3.10.1';
 const TZ = 'Asia/Taipei';
 const PHOTO_FOLDER = '東門試菜照片';
 const WINDOW_DAYS = 2;   // 家代可在輪值日當天起、往後 2 天內補填
@@ -628,7 +628,8 @@ function lineWebhook_(e) {
   try {
     evs.forEach(function (ev) {
       var src = ev.source || {}, gid = src.groupId; if (src.type !== 'group' || !gid) return;
-      if (!g[gid]) { g[gid] = { name: '', role: '', at: new Date().toISOString() }; changed = true; }
+      if (!g[gid]) { g[gid] = { name: lineGroupName_(gid),   // 小幫手早就在群組裡（沒有 join 事件）時，也看得到群組名稱
+        role: '', at: new Date().toISOString() }; changed = true; }
       if (ev.type === 'join') { g[gid].name = lineGroupName_(gid) || g[gid].name; g[gid].left = false; g[gid].at = new Date(ev.timestamp).toISOString(); changed = true; return; }
       if (ev.type === 'leave') { g[gid].left = true; changed = true; return; }
       if (ev.type === 'unsend') { if (g[gid].role === 'lunch') lineLunchUnsend_(ev); return; }
@@ -684,7 +685,7 @@ function fillRecentMenus_() {
 }
 // ---- LINE-LUNCH-BEGIN ----
 // ======================= LINE 小幫手：試菜群 =======================
-// 試菜群裡的「試菜回報」整理成一筆試菜紀錄，一律先放「待審」；同一人回報前後 30 分鐘內傳的照片自動附上。
+// 試菜群裡的「試菜回報」整理成一筆試菜紀錄：對得到家代和日期就直接上線，不確定的才放「待審」（後台可改成一律待審）；同一人回報前後 30 分鐘內傳的照片自動附上。
 // 不是試菜回報的文字（聊天、公告、問答）一收到就丟掉，不保存。
 var LL_SHEET = 'LINE試菜暫存';
 var LL_COLS = ['訊息ID', '時間', '使用者', '顯示名稱', '類型', '照片連結', '紀錄ID'];
@@ -778,7 +779,7 @@ function llClean_(t, names) {
   });
   return out.join('\n').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
 }
-function llAuto_() { return PropertiesService.getScriptProperties().getProperty('LINE_AUTO_LUNCH') === '1'; }
+function llAuto_() { return PropertiesService.getScriptProperties().getProperty('LINE_AUTO_LUNCH') !== '0'; }
 
 function lineLunchEvent_(ev) {
   var m = ev.message, uid = ev.source.userId || '', ts = ev.timestamp, day = Utilities.formatDate(new Date(ts), TZ, 'yyyy-MM-dd');
@@ -809,8 +810,10 @@ function lineLunchEvent_(ev) {
       (r['姓名'] && who.name ? r['姓名'] === who.name : (!r['班級'] || !who.cls || r['班級'] === who.cls)); });   // 幫不同家代代貼的不算修正
     var live = same.filter(function (r) { return r['狀態'] === '已發布'; }).pop(), wait = same.filter(function (r) { return r['狀態'] === '待審'; }).pop();
     var text = llClean_(m.text, ros.map(function (r) { return r['姓名']; })).slice(0, 2000), blank = !text;
-    var pub = llAuto_() && who.sure && pd.ok && !blank, rid;   // 人、日期都確定才直接上線
-    var why = blank ? '只有標題，沒有內容' : !who.name || !who.sure ? who.why + '，請確認「家代」是誰' : !pd.ok ? '寫的日期（' + d + '）和傳訊息的日子（' + day + '）不同，請確認日期' : '';
+    // 同一人這天已經用填寫連結或幹部補登送過：先待審，網站上才不會出現兩筆
+    var dup = !!who.name && recs.some(function (r) { return r['姓名'] === who.name && ds_(r['日期']) === d && r['來源'] !== 'LINE小幫手' && ['待審', '已發布', '僅記錄'].indexOf(r['狀態']) >= 0; });
+    var pub = llAuto_() && who.sure && pd.ok && !blank && !dup, rid;   // 人、日期都確定才直接上線
+    var why = blank ? '只有標題，沒有內容' : !who.name || !who.sure ? who.why + '，請確認「家代」是誰' : !pd.ok ? '寫的日期（' + d + '）和傳訊息的日子（' + day + '）不同，請確認日期' : dup ? '這位家代這天已經有一筆紀錄，請擇一上線' : '';
     var pre = rows.filter(function (r) { return r['使用者'] === uid && r['類型'] === 'image' && !r['紀錄ID'] && Number(r['時間']) <= ts && ts - Number(r['時間']) <= LL_PRE; });
     var addPre = function (id) { if (!pre.length) return; id = llAttach_(id, pre.map(function (r) { return r['照片連結']; })) || id; pre.forEach(function (r) { set_(t, r._r, { '紀錄ID': id }); }); };
     if (blank && (live || wait)) { addPre((wait || live)['ID']); return; }   // 只重貼標題：原本的內容照舊，不能被清空

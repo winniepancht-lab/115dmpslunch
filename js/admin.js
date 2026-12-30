@@ -51,7 +51,7 @@ const run = async (fn, ok, btn) => { if (btn) btn.disabled = true; photoWarn.len
     if (w) { toast((okT ? okT + "\n" : "") + w, 1); clearTimeout(tt); tt = setTimeout(() => $("toast").style.display = "none", 9000); } else if (ok) toast(typeof ok == "function" ? ok(r) : ok); return r === undefined ? true : r; }
   catch (e) { toast("⚠️ " + (e.message == "Failed to fetch" ? "連線失敗，請先確認是否已送出，避免重複" : e.message), 1); return null; } finally { if (btn) btn.disabled = false; } };
 // 3.10 只多了 LINE 小幫手，後端還是 3.9.1 時其他功能照常，不必警告
-const FRONT = "3.10.0", verWarn = () => S.version == FRONT || S.version == "3.9.1" ? "" : `<div class="warn">⚠️ 後端 Apps Script 是 ${E(S.version)} 版，網頁是 ${FRONT} 版，部分功能會異常。請貼上最新的 Google_Apps_Script.js 並部署為「新版本」。</div>`;
+const FRONT = "3.10.1", verWarn = () => S.version == FRONT || S.version == "3.9.1" ? "" : `<div class="warn">⚠️ 後端 Apps Script 是 ${E(S.version)} 版，網頁是 ${FRONT} 版，部分功能會異常。請貼上最新的 Google_Apps_Script.js 並部署為「新版本」。</div>`;
 const reload = async () => { S = await api("state"); if (!S.records) throw new Error("Apps Script 還不是 v3 版：請貼上新的 Google_Apps_Script.js 並部署為「新版本」"); render(); };
 const gradeOf = c => (String(c || "").match(/[1-6]/) || [""])[0], GN = { 1: "一", 2: "二", 3: "三", 4: "四", 5: "五", 6: "六" };
 const ck = c => { const m = String(c || "").split("/")[0].match(/(\d)(\d{2})([A-Za-z]?)/); return m ? [+m[1], +m[2], m[3]] : [9, 99, ""]; };
@@ -711,13 +711,13 @@ let LN = null;
 const lineReady = () => /^3\.(1\d|[2-9]\d)\./.test(S.version);
 function lineHtml() {
   if (!lineReady()) return `<p class="mini">功能已經準備好，要用的時候再開：先更新 Apps Script 到 ${FRONT}（目前 ${E(S.version)}），這裡就會出現設定步驟。不更新也不影響現在的功能。</p>`;
-  if (!LN) return `<p class="mini">把試菜群裡家代貼的心得和照片，自動整理成待審紀錄。還沒啟用前不會收任何訊息。</p><button class="g" data-ln="load">查看設定</button>`;
+  if (!LN) return `<p class="mini">把試菜群裡家代貼的心得和照片，自動整理成試菜紀錄：對得到家代就直接上線，對不到的才放待審。還沒啟用前不會收任何訊息。</p><button class="g" data-ln="load">查看設定</button>`;
   const s = LN.stat || {}, gs = LN.groups.filter(g => !g.left), hook = LN.key ? C.GAS_URL + "?key=" + LN.key : "";
   return `<p class="mini">${LN.hasToken ? `✅ 金鑰已設定${s.last ? "・最後收到訊息 " + E(new Date(s.last).toLocaleString("zh-TW")) : "・還沒收到任何訊息"}` : "目前<b>未啟用</b>，不會收任何訊息。"}${s.lastRec ? `<br>最後整理的試菜：${E(s.lastRec)}` : ""}${s.lastErr ? `<br>⚠️ 最近的錯誤：${E(s.lastErr)}` : ""}</p>
 <label>1️⃣ Channel access token（長期）</label><input type="password" id="ln-tok" autocomplete="off" placeholder="${LN.hasToken ? "已設定，要換新的才需要貼" : "從 LINE Developers → Messaging API 複製"}"><button data-ln="save">儲存金鑰</button>
-${LN.hasToken ? `<label>2️⃣ 連接 LINE</label><p class="mini">先到 LINE Developers 把「Use webhook」打開，再按下面按鈕。會蓋掉這個 LINE 帳號原本接的網址，請用試菜專用的官方帳號。</p><button data-ln="fix">自動填到 LINE 並檢查</button><button class="g" data-ln="check">只檢查</button><button class="g" data-ln="copy" data-h="${E(hook)}">複製 Webhook 網址</button><div id="ln-o"></div>
-<label>3️⃣ 選擇試菜群</label><p class="mini">把小幫手邀進試菜群、傳一句話，再按「重新整理」。沒有選「試菜群」的群組，訊息都不保存。</p>${gs.map(g => `<div class="row"><div><b>${E(g.name || "（未取得群組名稱）")}</b></div><div><select data-lg="${E(g.id)}"><option value="">不處理</option><option value="lunch" ${g.role == "lunch" ? "selected" : ""}>試菜群（整理試菜回報）</option></select></div></div>`).join("") || '<p class="mini">還沒有群組。</p>'}<button class="g" data-ln="load">重新整理</button>
-<label style="font-weight:400"><input type="checkbox" id="ln-auto" ${LN.auto ? "checked" : ""}> 對得到名冊就直接上線（不勾＝一律先待審，建議不勾）</label>
+${LN.hasToken ? `<label>2️⃣ 連接 LINE</label><p class="mini">先到 LINE Developers 把「Use webhook」打開，再按下面按鈕。這個 LINE 帳號原本接的系統（例如資訊站）會同時停止收訊息，改由這裡收。</p><button data-ln="fix">自動填到 LINE 並檢查</button><button class="g" data-ln="check">只檢查</button><button class="g" data-ln="copy" data-h="${E(hook)}">複製 Webhook 網址</button><div id="ln-o"></div>
+<label>3️⃣ 選擇試菜群</label><p class="mini">小幫手已經在試菜群的話不用重邀，在群裡傳一句話，再按「重新整理」就會出現。沒有選「試菜群」的群組，訊息都不保存。</p>${gs.map(g => `<div class="row"><div><b>${E(g.name || "（未取得群組名稱）")}</b></div><div><select data-lg="${E(g.id)}"><option value="">不處理</option><option value="lunch" ${g.role == "lunch" ? "selected" : ""}>試菜群（整理試菜回報）</option></select></div></div>`).join("") || '<p class="mini">還沒有群組。</p>'}<button class="g" data-ln="load">重新整理</button>
+<label style="font-weight:400"><input type="checkbox" id="ln-auto" ${LN.auto ? "checked" : ""}> 對得到家代就直接上線，不用審（取消勾選＝一律先待審）</label>
 <div class="danger"><p class="mini">停用後 LINE 訊息不再進來，已整理的紀錄會保留。</p><button class="r" data-ln="off">停用 LINE 小幫手</button></div>` : ""}`; }
 const drawLn = () => { const b = $("ln-box"); if (b) b.innerHTML = lineHtml(); };
 async function lineAct(t) { const k = t.dataset.ln;
